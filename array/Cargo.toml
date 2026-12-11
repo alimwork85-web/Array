@@ -40,4 +40,7 @@ opt-level = 2
 
 # النسخة النهائية: بدون رموز التتبّع داخل ملف exe
 [profile.release]
-strip = "debuginfo"
+strip = true
+lto = true
+codegen-units = 1
+opt-level = "s"
