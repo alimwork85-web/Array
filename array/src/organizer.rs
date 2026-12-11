@@ -272,6 +272,15 @@ pub enum LeftReason {
     CategoryOff,
 }
 
+/// ما يلزم لإعادة قراءة أدلة ملف موسيقى من مكان آخر (محاكاة التشغيل التالي)
+struct TrackInput {
+    path: PathBuf,
+    artist: String,
+    title: String,
+    speaker: Option<String>,
+    candidate: String,
+}
+
 /// خطة التنظيم الكاملة قبل نقل أي ملف (تُعرض للمعاينة ثم تُنفَّذ)
 pub struct Plan {
     pub source: PathBuf,
@@ -459,6 +468,50 @@ impl OrganizerEngine {
             .filter(|dir| Self::group_key(dir.split_whitespace().last().unwrap_or_default()) == *name);
         let only = matches.next()?;
         matches.next().is_none().then(|| only.clone())
+    }
+
+    /// يكرر توزيع الموسيقى كأن الملفات نُقلت إلى مجلداتها، حتى لا يتغير التوزيع (4 مرات على الأكثر).
+    /// التشغيل التالي يبدأ من الحالة المستقرة نفسها فلا يحرّك شيئًا.
+    fn settle_assignments(
+        inputs: &[TrackInput],
+        mut assignments: Vec<Assignment>,
+        existing: &[String],
+        root: &Path,
+        music_dir: &Path,
+        keywords: &[String],
+        options: &Options,
+    ) -> Vec<Assignment> {
+        let misc = grouping::misc_folder_name(existing);
+        let ai = grouping::ai_folder_name(existing);
+        let dir_of = |a: &Assignment| match a {
+            Assignment::Folder(name) => name.clone(),
+            Assignment::Misc => misc.clone(),
+            Assignment::Ai => ai.clone(),
+        };
+        for _ in 0..4 {
+            let mut dirs: Vec<String> = existing.iter().cloned().chain(assignments.iter().map(dir_of)).collect();
+            dirs.sort();
+            dirs.dedup();
+            let tracks: Vec<Track> = inputs
+                .iter()
+                .zip(&assignments)
+                .map(|(t, a)| {
+                    let location = music_dir.join(dir_of(a)).join(t.path.file_name().unwrap_or_default());
+                    grouping::read_track(&t.path, &location, root, music_dir, &t.artist, &t.title, t.speaker.as_deref(), &options.ai_markers)
+                })
+                .collect();
+            let mut next = grouping::assign(&tracks, &dirs);
+            for (i, t) in inputs.iter().enumerate() {
+                if let Some(dir) = Self::speaker_folder(&t.candidate, keywords, &dirs) {
+                    next[i] = Assignment::Folder(dir);
+                }
+            }
+            if next == assignments {
+                break;
+            }
+            assignments = next;
+        }
+        assignments
     }
 
     /// فحص ملفات «مكررات للمراجعة»: التوأم يُفحص لحظة الطلب — بالحجم ثم البصمة
@@ -688,6 +741,8 @@ impl OrganizerEngine {
         let music_dir = &category_dirs["Music"];
         let mut raw_files: Vec<RawFileInfo> = Vec::new();
         let mut tracks: Vec<Track> = Vec::new();
+        // مدخلات كل ملف موسيقى (بترتيب tracks) لإعادة قراءته في محاكاة التشغيل التالي
+        let mut track_inputs: Vec<TrackInput> = Vec::new();
         // مجلدات الموسيقى الموجودة: الأسماء تُعاد استخدامها، ومنها يُختار مجلد الضم
         let existing_music_dirs: Vec<String> = fs::read_dir(music_dir)
             .map(|entries| {
@@ -706,6 +761,7 @@ impl OrganizerEngine {
             let stem = path.file_stem().unwrap_or_default().to_string_lossy().to_string();
             let file_type = Self::get_file_type(&ext);
             let kind = Self::naming_kind(&file_type);
+            let mut track_input: Option<TrackInput> = None;
             let (category, clean_name, track, audio_tag_name, ai) = match file_type {
                 FileType::Audio => {
                     let (artist, title, tag_title) = Self::extract_audio_info(&path);
@@ -723,12 +779,13 @@ impl OrganizerEngine {
                         let (speaker, speaker_key) = Self::extract_group_key(&artist, &title, &keywords);
                         // «الشيخ الكملي» يُضم إلى مجلد «سعيد الكملي» إن كان وحده المطابق؛
                         // وبلا فنان يُفحص الاسم نفسه («الشيخ الكملي.mp3»)
-                        let candidate = if speaker_key == "single tracks" { title.as_str() } else { speaker.as_str() };
-                        if let Some(dir) = Self::speaker_folder(candidate, &keywords, &existing_music_dirs) {
+                        let candidate = if speaker_key == "single tracks" { title.clone() } else { speaker.clone() };
+                        if let Some(dir) = Self::speaker_folder(&candidate, &keywords, &existing_music_dirs) {
                             merge_dirs.insert(path.clone(), dir);
                         }
                         let speaker = (speaker_key != "single tracks").then_some(speaker);
-                        let track = grouping::read_track(&path, source_path, music_dir, &artist, &title, speaker.as_deref(), &options.ai_markers);
+                        let track = grouping::read_track(&path, &path, source_path, music_dir, &artist, &title, speaker.as_deref(), &options.ai_markers);
+                        track_input = Some(TrackInput { path: path.clone(), artist, title, speaker, candidate });
                         ("Music", clean, Some(track), tag_name, false)
                     }
                 }
@@ -759,6 +816,7 @@ impl OrganizerEngine {
             let placeholder_context = naming::placeholder_context(&new_stem);
             let track_index = track.map(|t| {
                 tracks.push(t);
+                track_inputs.extend(track_input.take());
                 tracks.len() - 1
             });
             raw_files.push(RawFileInfo {
@@ -781,6 +839,11 @@ impl OrganizerEngine {
             if let (Some(i), Some(dir)) = (f.track_index, merge_dirs.get(&f.path)) {
                 assignments[i] = Assignment::Folder(dir.clone());
             }
+        }
+        // إعادة البناء تنقل كل ملف: التشغيل التالي سيرى المجلدات التي أنشأها هذا، فيُحاكى هنا حتى
+        // يستقر القرار من التشغيل الأول (في وضع الاحتفاظ تبقى مجلدات المتحدثين ولا تُعاد قراءتها)
+        if !options.keep_existing_folders {
+            assignments = Self::settle_assignments(&track_inputs, assignments, &existing_music_dirs, source_path, music_dir, &keywords, options);
         }
         let misc_dir = music_dir.join(grouping::misc_folder_name(&existing_music_dirs));
         let ai_dir = music_dir.join(grouping::ai_folder_name(&existing_music_dirs));
@@ -2351,6 +2414,41 @@ trailer
             assert_eq!(plan.duplicates, 0, "{label}");
             fs::remove_dir_all(&root).unwrap();
         }
+    }
+
+    /// كشفه «مجلد الظل» في وضع إعادة البناء: التشغيل الأول لا يرى مجلدات المتحدثين التي
+    /// سينشئها، فيقرر غير ما يقرره الثاني. يجب أن يستقر من التشغيل الأول.
+    #[test]
+    fn rebuild_settles_speaker_folders_on_the_first_run() {
+        let root = temp_tree(
+            "rebuild_speakers",
+            &[
+                "القارئ عبدالله الموسى/سورة مريم الشيخ عبدالله الموسى.mp3",
+                "القارئ عبدالله الموسى/عبدالله الموسى (فاقصص القصص) من سورة.mp3",
+                "القارئ عبدالله الموسى/عبدالله الموسى (ولو ترى إذ وقفوا) 1440هـ.mp3",
+                "منوعات/عبدالله الموسى من سورة النمل.mp3",
+                "منوعات/عبدالله الموسى (وهم من فزع يومئذ آمنون) رمضان.mp3",
+                "سعيد الكملي/الشيخ سعيد الكملي - الحلقة 29.mp3",
+                "سعيد الكملي/الشيخ سعيد الكملي.mp3",
+                "منوعات/استمتع بهذا المقطع الجميل للشيخ الكملي - الحلقة 13.mp3",
+            ],
+        );
+        // محتوى مختلف لكل ملف حتى لا تُعدّ مكررات
+        for (i, f) in tree(&root).iter().enumerate() {
+            fs::write(root.join(f), format!("speaker-{i}")).unwrap();
+        }
+
+        let (_, result) = organize(&root, &rebuild());
+
+        assert!(result.failed.is_empty(), "{:?}", result.failed);
+        let again = OrganizerEngine::plan(&root, &rebuild()).unwrap();
+        let moves: Vec<String> = again
+            .moves
+            .iter()
+            .map(|m| format!("{} -> {}", m.from.strip_prefix(&root).unwrap().display(), m.to.strip_prefix(&root).unwrap().display()))
+            .collect();
+        assert!(moves.is_empty(), "التشغيل الثاني يحرّك: {moves:#?}\nالشجرة: {:#?}", tree(&root));
+        fs::remove_dir_all(&root).unwrap();
     }
 
     /// كشفه «مجلد الظل»: نسخ متطابقة كلها في المراجعة بلا أصل خارجها. تعود نسخة واحدة

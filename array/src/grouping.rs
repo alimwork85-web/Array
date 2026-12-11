@@ -237,6 +237,8 @@ fn folder_kind(name: &str) -> (bool, bool) {
 /// و speaker ما استخرجه منطق الحلقات/أصحاب المقاطع إن وُجد.
 pub fn read_track(
     path: &Path,
+    // مكان الملف الذي تُقرأ منه أدلة المجلد: مكانه الحالي، أو مكانه بعد النقل عند محاكاة تشغيل تالٍ
+    location: &Path,
     root: &Path,
     music_dir: &Path,
     file_artist: &str,
@@ -309,7 +311,7 @@ pub fn read_track(
     }
 
     // المجلد الحالي
-    if let Some(parent) = path.parent() {
+    if let Some(parent) = location.parent() {
         let name = fix_mojibake(&parent.file_name().unwrap_or_default().to_string_lossy());
         let (is_misc, is_ai) = folder_kind(&name);
         if parent.parent() == Some(music_dir) && !is_misc {
@@ -328,7 +330,7 @@ pub fn read_track(
     }
 
     // علامات الذكاء الاصطناعي في الاسم والمسار (من المجلد المختار) والوسوم
-    let relative = path.strip_prefix(root).unwrap_or(path).to_string_lossy().to_string();
+    let relative = location.strip_prefix(root).unwrap_or(location).to_string_lossy().to_string();
     all_text.push(fix_mojibake(&relative));
     if all_text.iter().any(|t| contains_marker(t, &markers)) {
         track.ai = true;
