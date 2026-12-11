@@ -8,6 +8,8 @@ mod normalizer;
 mod organizer;
 mod rtl;
 mod safety;
+#[cfg(test)]
+mod shadow;
 mod storage;
 mod theme;
 mod video;

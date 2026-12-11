@@ -464,6 +464,21 @@ impl OrganizerEngine {
     /// فحص ملفات «مكررات للمراجعة»: التوأم يُفحص لحظة الطلب — بالحجم ثم البصمة
     /// ثم مقارنة بايتًا ببايت. لا يُنقل شيء هنا ولا يُحذف.
     pub fn scan_review(source: &Path) -> DuplicateScan {
+        let (outside, review_files) = Self::split_by_review(source);
+        let mut scan = DuplicateScan { movable: Vec::new(), orphans: Vec::new(), size: 0 };
+        for file in review_files {
+            if Self::has_twin(&file, &outside) {
+                scan.size += fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
+                scan.movable.push(file);
+            } else {
+                scan.orphans.push(file);
+            }
+        }
+        scan
+    }
+
+    /// كل ملفات المجلد بلا البيان: غير الفارغة خارج المراجعة مجمّعة بالحجم، وملفات المراجعة
+    fn split_by_review(source: &Path) -> (HashMap<u64, Vec<PathBuf>>, Vec<PathBuf>) {
         let review = source.join(DUPLICATES_FOLDER);
         let journal = source.join(JOURNAL_DIR);
         let mut outside: HashMap<u64, Vec<PathBuf>> = HashMap::new();
@@ -481,23 +496,18 @@ impl OrganizerEngine {
                 }
             }
         }
-        let mut scan = DuplicateScan { movable: Vec::new(), orphans: Vec::new(), size: 0 };
-        for file in review_files {
-            let len = fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
-            // ponytail: الملف الفارغ لا يُنقل إلى السلة — لا محتوى يُقارن
-            let twin = (len > 0).then(|| Self::digest(&file)).flatten().is_some_and(|mine| {
-                outside
-                    .get(&len)
-                    .is_some_and(|candidates| candidates.iter().any(|c| Self::digest(c) == Some(mine) && Self::same_bytes(&file, c)))
-            });
-            if twin {
-                scan.size += len;
-                scan.movable.push(file);
-            } else {
-                scan.orphans.push(file);
-            }
-        }
-        scan
+        (outside, review_files)
+    }
+
+    /// للملف توأم مطابق بايتًا ببايت بين `outside` (بالحجم ثم البصمة ثم المقارنة)
+    fn has_twin(file: &Path, outside: &HashMap<u64, Vec<PathBuf>>) -> bool {
+        let len = fs::metadata(file).map(|m| m.len()).unwrap_or(0);
+        // ponytail: الملف الفارغ لا توأم له — لا محتوى يُقارن
+        (len > 0).then(|| Self::digest(file)).flatten().is_some_and(|mine| {
+            outside
+                .get(&len)
+                .is_some_and(|candidates| candidates.iter().any(|c| Self::digest(c) == Some(mine) && Self::same_bytes(file, c)))
+        })
     }
 
     /// نقل الملفات إلى سلة المحذوفات (قابلة للاسترجاع). لا حذف نهائي في البرنامج.
@@ -1339,6 +1349,8 @@ impl OrganizerEngine {
         let review_dir = source_path.join(DUPLICATES_FOLDER);
         let in_review = |p: &Path| p.starts_with(&review_dir);
         let mut count = 0;
+        // ملفات الشجرة كلها خارج المراجعة، تُقرأ مرة واحدة عند أول حاجة فقط
+        let mut elsewhere: Option<HashMap<u64, Vec<PathBuf>>> = None;
         for indices in by_size.values().filter(|v| v.len() > 1) {
             let mut by_digest: HashMap<u64, Vec<usize>> = HashMap::new();
             for &i in indices {
@@ -1352,7 +1364,20 @@ impl OrganizerEngine {
                     // ملف داخل «مكررات للمراجعة» ليس أصلًا أبدًا
                     let outside: Vec<usize> = same.iter().copied().filter(|&i| !in_review(&files[i].0.path)).collect();
                     if outside.is_empty() {
-                        // كل النسخ داخل المراجعة وبلا أصل خارجها: تُعامل ملفات عادية وتعود لفئتها
+                        // أصلها قد يكون في مجلد لا يُجمع (مجلد أبقاه المستخدم): تبقى كلها في المراجعة
+                        let others = elsewhere.get_or_insert_with(|| Self::split_by_review(source_path).0);
+                        if Self::has_twin(&files[same[0]].0.path, others) {
+                            for &i in &same {
+                                files[i].1 = review_dir.clone();
+                            }
+                            continue;
+                        }
+                        // كل النسخ داخل المراجعة وبلا أصل في أي مكان: أفضلها يعود لفئته أصلًا والباقية
+                        // تبقى، وإلا عادت كلها ثم رجعت للمراجعة في التشغيل التالي
+                        for i in Self::rank_copies(files, &same) {
+                            files[i].1 = review_dir.clone();
+                            count += 1;
+                        }
                         continue;
                     }
                     for i in Self::rank_copies(files, &outside) {
@@ -2328,6 +2353,30 @@ trailer
         }
     }
 
+    /// كشفه «مجلد الظل»: نسخ متطابقة كلها في المراجعة بلا أصل خارجها. تعود نسخة واحدة
+    /// لفئتها وتبقى الباقية، وإلا عادت كلها ثم رجعت للمراجعة في التشغيل الثاني.
+    #[test]
+    fn twins_all_in_review_return_one_original_and_settle() {
+        for (label, options) in [("افتراضي", Options::default()), ("إعادة بناء", rebuild())] {
+            let root = temp_tree(&format!("review_all_twins_{label}"), &[]);
+            let review = root.join(DUPLICATES_FOLDER);
+            fs::create_dir_all(&review).unwrap();
+            for name in ["عقد.txt", "عقد (1).txt", "عقد (2).txt"] {
+                fs::write(review.join(name), b"same bytes").unwrap();
+            }
+
+            let (_, result) = organize(&root, &options);
+
+            assert!(result.failed.is_empty(), "{label}: {:?}", result.failed);
+            let files = tree(&root);
+            let in_review = files.iter().filter(|f| f.starts_with(&format!("{DUPLICATES_FOLDER}/"))).count();
+            assert_eq!((files.len() - in_review, in_review), (1, 2), "{label}: {files:?}");
+            let again = OrganizerEngine::plan(&root, &options).unwrap();
+            assert!(again.moves.is_empty(), "{label}: التشغيل الثاني يحرّك {:?}", again.moves);
+            fs::remove_dir_all(&root).unwrap();
+        }
+    }
+
     /// الإصلاح 1: ملف في المراجعة له توأم خارجه يبقى في المراجعة، ولا يُختار أصلًا.
     #[test]
     fn a_review_file_with_a_twin_stays_in_review_and_is_never_the_original() {
@@ -2373,8 +2422,8 @@ trailer
         fs::remove_dir_all(&parent).unwrap();
     }
 
-    /// مجلد المراجعة ليس مجلد فنان: ملفات صوت مكررة فيه تُعامل ملفات عادية،
-    /// ولا يُنشأ مجلد مراجعة ثانٍ داخل مجلد الصوتيات.
+    /// مجلد المراجعة ليس مجلد فنان: نسختان متطابقتان فيه بلا أصل يعود أفضلهما لفئته أصلًا
+    /// وتبقى الأخرى في المراجعة، ولا يُنشأ مجلد مراجعة ثانٍ داخل مجلد الصوتيات.
     #[test]
     fn the_review_folder_is_not_used_as_a_music_folder() {
         let parent = temp_tree("review_music", &[]);
@@ -2388,8 +2437,9 @@ trailer
         organize(&root, &Options::default());
 
         let files = tree(&root);
-        assert!(!files.iter().any(|f| f.contains(DUPLICATES_FOLDER)), "{files:?}");
-        assert_eq!(files.iter().filter(|f| f.starts_with(&format!("صوتيات/{}/", "منوعات"))).count(), 2, "{files:?}");
+        assert!(!files.iter().any(|f| f.starts_with("صوتيات/") && f.contains(DUPLICATES_FOLDER)), "{files:?}");
+        assert_eq!(files.iter().filter(|f| f.starts_with(&format!("صوتيات/{}/", "منوعات"))).count(), 1, "{files:?}");
+        assert_eq!(files.iter().filter(|f| f.starts_with(&format!("{DUPLICATES_FOLDER}/"))).count(), 1, "{files:?}");
         fs::remove_dir_all(&parent).unwrap();
     }
 
