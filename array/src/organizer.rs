@@ -3006,4 +3006,20 @@ trailer
         println!("الوسيط: {:.1} ms", times[2]);
         println!("أكبر زمن: {:.1} ms", times[4]);
     }
+
+    /// حارس تصادم البصمة: بقية الاختبارات تمر بالبصمة أولًا فلا تختبر same_bytes وحدها.
+    /// ملفان بحجم واحد يختلفان في البايت الأخير فقط، وبعد أكثر من مخزن قراءة (64 KB).
+    #[test]
+    fn same_bytes_catches_a_difference_in_the_last_byte() {
+        let root = temp_tree("same_bytes", &[]);
+        let mut data = vec![7u8; 64 * 1024 + 10];
+        fs::write(root.join("a.bin"), &data).unwrap();
+        fs::write(root.join("b.bin"), &data).unwrap();
+        *data.last_mut().unwrap() = 8;
+        fs::write(root.join("c.bin"), &data).unwrap();
+
+        assert!(OrganizerEngine::same_bytes(&root.join("a.bin"), &root.join("b.bin")));
+        assert!(!OrganizerEngine::same_bytes(&root.join("a.bin"), &root.join("c.bin")));
+        fs::remove_dir_all(&root).unwrap();
+    }
 }
