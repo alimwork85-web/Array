@@ -114,9 +114,7 @@ fn shadow_tree_keeps_every_file_and_settles() {
 
         for run in 1..=2 {
             let plan = OrganizerEngine::plan(&root, &options).unwrap();
-            // shortcut: «أعد البناء» ينقل 7 ملفات بين مجلدات المتحدثين في التشغيل الثاني (خطأ معروف،
-            // REPORTS/shadow.md)؛ يُفحص ثباته هنا بعد إصلاحه ببند مستقل
-            if run == 2 && mode == "keep" && !plan.moves.is_empty() {
+            if run == 2 && !plan.moves.is_empty() {
                 let sample: Vec<String> = plan.moves.iter().take(5).map(|m| format!("{} -> {}", rel(&m.from), rel(&m.to))).collect();
                 problems.push(format!("{mode}: التشغيل الثاني يحرّك {} ملفًا، منها: {sample:#?}", plan.moves.len()));
             }
