@@ -2985,4 +2985,25 @@ trailer
             assert_eq!(OrganizerEngine::trusted_name(&file, &options).as_deref(), g.new_name, "{}: الاسم الناتج تغيّر", g.file);
         }
     }
+
+    /// قياس أساسي لزمن `plan_with` على نسخة من البيانات الحقيقية (قراءة فقط، بلا نقل).
+    /// لا يعمل في cargo test العادي: يتطلب ARRAY_BASELINE_DIR ويخرج فورًا بدونه.
+    #[test]
+    fn baseline_timing() {
+        let Some(dir) = std::env::var_os("ARRAY_BASELINE_DIR") else { return };
+        let mut times = Vec::new();
+        let mut moves = 0;
+        // خمس قراءات متتابعة على نفس المجلد، ويُقاس كل استدعاء على حدة
+        for _ in 0..5 {
+            let start = std::time::Instant::now();
+            let plan = OrganizerEngine::plan_with(Path::new(&dir), &Options::default()).unwrap();
+            times.push(start.elapsed().as_secs_f64() * 1000.0);
+            moves = plan.moves.len();
+        }
+        times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        println!("عدد الملفات في الخطة: {moves}");
+        println!("أقل زمن: {:.1} ms", times[0]);
+        println!("الوسيط: {:.1} ms", times[2]);
+        println!("أكبر زمن: {:.1} ms", times[4]);
+    }
 }
