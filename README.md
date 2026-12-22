@@ -76,11 +76,11 @@
 | | وهو مفتوح بلا عمل | أثناء ترتيب 816 ملفًا |
 |---|---|---|
 | **المعالج** | 0% | نحو 8% من المعالج كله في أعلى لحظة |
-| **الذاكرة** | نحو 115 MB | نحو 125 MB |
+| **الذاكرة** | نحو 103 MB | نحو 118 MB |
 
 حجم البرنامج ملف واحد من 8.5 MB، ولا يترك شيئًا يعمل في الخلفية بعد إغلاقه.
 
-<sub>قيس على النسخة 2.3.0 المنشورة، 3 مرات، بملفات تجريبية صغيرة على جهاز بمعالج Ryzen 7 250 (16 خيطًا) وذاكرة 30 GB. تختلف الأرقام من جهاز لآخر.</sub>
+<sub>قيس على النسخة 2.3.1 المنشورة، 3 مرات، بملفات تجريبية صغيرة على جهاز بمعالج Ryzen 7 250 (16 خيطًا) وذاكرة 30 GB. تختلف الأرقام من جهاز لآخر.</sub>
 
 ## التنزيل والتشغيل
 
@@ -196,11 +196,11 @@ Downloads, photos copied from your phone, audio collections… they pile up with
 | | Open and idle | While organizing 816 files |
 |---|---|---|
 | **CPU** | 0% | about 8% of the whole CPU at its peak |
-| **Memory** | about 115 MB | about 125 MB |
+| **Memory** | about 103 MB | about 118 MB |
 
 The app is a single 8.5 MB file, and nothing keeps running after you close it.
 
-<sub>Measured on the published 2.3.0 build, 3 runs, with small test files on a Ryzen 7 250 (16 threads) with 30 GB of memory. Your numbers will vary.</sub>
+<sub>Measured on the published 2.3.1 build, 3 runs, with small test files on a Ryzen 7 250 (16 threads) with 30 GB of memory. Your numbers will vary.</sub>
 
 ### Download & run
 
