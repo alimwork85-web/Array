@@ -299,6 +299,8 @@ pub struct Plan {
     pub naming_groups: Vec<(NamingGroup, Summary)>,
     /// ملفات تُركت في مكانها مع السبب
     pub left: Vec<(PathBuf, LeftReason)>,
+    /// ملخص الفئات الموقوفة (بلا مسار جديد في الأمثلة): تبقى بطاقاتها في المراجعة ليُعاد تشغيلها منها
+    pub left_categories: Vec<(&'static str, Summary)>,
     /// مجلدات برامج أو مشاريع لم يُلمس أي شيء داخلها، مع السبب
     pub skipped: Vec<(PathBuf, String)>,
 }
@@ -735,6 +737,7 @@ impl OrganizerEngine {
 
         let (all_files, skipped) = Self::collect_files(source_path);
         let mut left: Vec<(PathBuf, LeftReason)> = Vec::new();
+        let mut left_categories: Vec<(&'static str, Summary)> = Vec::new();
         // المرافق (ترجمة/بيانات تعديل/فيديو صورة حية) يُنقل مع رئيسيه لا وحده
         let (files, companions) = Self::split_packages(&all_files);
         let category_dirs = Self::category_dirs(source_path);
@@ -803,6 +806,15 @@ impl OrganizerEngine {
             // فئة موقوفة: ملفاتها تبقى في مكانها مع السبب
             if !options.category_enabled(category) {
                 left.push((path.clone(), LeftReason::CategoryOff));
+                let at = left_categories.iter().position(|(k, _)| *k == category).unwrap_or_else(|| {
+                    left_categories.push((category, Summary::default()));
+                    left_categories.len() - 1
+                });
+                let summary = &mut left_categories[at].1;
+                summary.count += 1;
+                if summary.examples.len() < 5 {
+                    summary.examples.push((path.file_name().unwrap_or_default().to_string_lossy().to_string(), String::new()));
+                }
                 continue;
             }
             // بدون إعادة تسمية يبقى الاسم والامتداد كما هما تماماً
@@ -1030,6 +1042,7 @@ impl OrganizerEngine {
             categories,
             naming_groups,
             left,
+            left_categories,
             skipped,
         })
     }
@@ -2316,6 +2329,8 @@ trailer
         assert!(files.contains(&"clip.mp4".to_string()), "{files:?}");
         assert_eq!(plan.left.len(), 1);
         assert_eq!(plan.left[0].1, LeftReason::CategoryOff);
+        let (key, summary) = &plan.left_categories[0];
+        assert_eq!((*key, summary.count, summary.examples[0].0.as_str()), ("Videos", 1, "clip.mp4"));
         assert_eq!(plan.categories.iter().map(|(k, _)| *k).collect::<Vec<_>>(), vec!["Pictures", "Documents"]);
         fs::remove_dir_all(&root).unwrap();
     }
@@ -2886,6 +2901,7 @@ trailer
             categories: Vec::new(),
             naming_groups: Vec::new(),
             left: Vec::new(),
+            left_categories: Vec::new(),
             skipped: Vec::new(),
         };
         OrganizerEngine::execute(&partial, &AtomicUsize::new(0));

@@ -8,6 +8,7 @@ mod normalizer;
 mod organizer;
 mod rtl;
 mod safety;
+mod scene;
 #[cfg(test)]
 mod shadow;
 mod storage;
@@ -29,7 +30,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use storage::{Storage, UndoLog};
 use theme::{pal, t, Kind, Speak};
 
@@ -90,6 +91,9 @@ enum Job {
         progress: Arc<AtomicUsize>,
         total: usize,
         folder: PathBuf,
+        /// بداية المشهد، ومفاتيح الفئات التي تظهر مجلداتها فيه
+        started: Instant,
+        scene: Vec<&'static str>,
     },
     /// نقل مكررات المراجعة إلى السلة: الفحص والنقل في الخلفية
     Trashing(Receiver<Result<String, String>>),
@@ -289,6 +293,8 @@ struct ArrayApp {
     /// مجلد العملية التي فُتح تأكيد نقل مكرراتها
     trash_folder: Option<PathBuf>,
     confirm_trash: bool,
+    /// متى فُتحت المراجعة (None: فحص جديد لم تُعرض نتيجته بعد). إعادة الفحص لا تغيّره فلا يتكرر دخول البطاقات
+    review_since: Option<f64>,
 }
 
 fn ready_message() -> String {
@@ -327,6 +333,7 @@ impl ArrayApp {
             review_job: None,
             trash_folder: None,
             confirm_trash: false,
+            review_since: None,
         };
         app.refresh_undo();
         app
@@ -358,7 +365,8 @@ impl ArrayApp {
         match job {
             Job::Planning(rx) => match poll(rx) {
                 None => return,
-                Some(Ok(plan)) if plan.moves.is_empty() => {
+                // إن أُوقفت كل الفئات تبقى المراجعة معروضة، ففيها المفاتيح التي تعيدها
+                Some(Ok(plan)) if plan.moves.is_empty() && plan.left.is_empty() && self.preview.is_none() => {
                     let mut message = if plan.kept_in_folders > 0 {
                         if ar() {
                             format!("لا شيء للترتيب: الملفات المتفرقة في مكانها، و{} في مجلداتك تبقى كما هي.", count(plan.kept_in_folders, Noun::File))
@@ -394,6 +402,7 @@ impl ArrayApp {
                     self.preview = Some(Preview::new(plan));
                 }
                 Some(Err(err)) => {
+                    self.preview = None;
                     self.status_message = format!("❌ {}", err);
                     let folder = self.selected_path.clone().unwrap_or_default();
                     self.outcome = Some(Outcome { message: err, folder, ok: false });
@@ -507,6 +516,7 @@ impl ArrayApp {
             }
         }
         self.last_stats = Some(stats);
+        let scene = scene_folders(&plan);
         let progress = Arc::new(AtomicUsize::new(0));
         let total = plan.moves.len();
         let folder = plan.source.clone();
@@ -551,7 +561,7 @@ impl ArrayApp {
             }
             Ok(msg)
         });
-        self.job = Some(Job::Moving { restoring: false, rx, progress, total, folder });
+        self.job = Some(Job::Moving { restoring: false, rx, progress, total, folder, started: Instant::now(), scene });
         self.status_message = format!("⏳ {}", tr("Organizing… please wait", "جارٍ الترتيب… لحظات"));
     }
 
@@ -591,7 +601,7 @@ impl ArrayApp {
         self.last_stats = None;
         // التراجع يغيّر الملفات: خطة المعاينة المفتوحة لم تعد صحيحة
         self.preview = None;
-        self.job = Some(Job::Moving { restoring: true, rx, progress, total, folder: job_folder });
+        self.job = Some(Job::Moving { restoring: true, rx, progress, total, folder: job_folder, started: Instant::now(), scene: SCENE_FOLDERS.to_vec() });
         self.page = Page::Organize;
         self.status_message = format!("⏳ {}", tr("Restoring files… please wait", "جارٍ إعادة الملفات… لحظات"));
     }
@@ -714,7 +724,8 @@ impl ArrayApp {
             return;
         }
         if self.job.is_some() {
-            Self::page_header(ui, tr("Organizing", "جارٍ الترتيب"), tr("Working on it — you can keep using your computer.", "العمل جارٍ — يمكنك متابعة استخدام جهازك."));
+            let title = if matches!(self.job, Some(Job::Moving { restoring: true, .. })) { tr("Restoring", "جارٍ الإرجاع") } else { tr("Organizing", "جارٍ الترتيب") };
+            Self::page_header(ui, title, tr("Working on it — you can keep using your computer.", "العمل جارٍ — يمكنك متابعة استخدام جهازك."));
             self.progress_view(ui);
             return;
         }
@@ -811,6 +822,7 @@ impl ArrayApp {
             let can_start = self.selected_path.is_some();
             if theme::button(ui, Kind::Primary, Some(Icon::Search), tr("Preview changes", "معاينة التغييرات"), can_start).clicked() {
                 if let Some(path) = self.selected_path.clone() {
+                    self.review_since = None;
                     self.start_planning(ctx, path);
                 }
             }
@@ -987,7 +999,7 @@ impl ArrayApp {
                     ui.label(theme::strong(t("Moving duplicates to the Recycle Bin…", "جارٍ نقل المكررات إلى سلة المحذوفات…"), 17.0)).speak();
                 });
             }
-            Some(Job::Moving { restoring, progress, total, .. }) => {
+            Some(Job::Moving { restoring, progress, total, started, scene, .. }) => {
                 let done = progress.load(Ordering::Relaxed);
                 let fraction = if *total == 0 { 1.0 } else { done as f32 / *total as f32 };
                 let label = if *restoring { t("Restoring…", "جارٍ الإرجاع…") } else { t("Organizing…", "جارٍ الترتيب…") };
@@ -996,7 +1008,24 @@ impl ArrayApp {
                     ui.label(theme::strong(label, 17.0)).speak();
                 });
                 ui.add_space(8.0);
-                ui.add(egui::ProgressBar::new(fraction).text(format!("{} / {}", done, total)).fill(p.primary));
+                // الشريط ينزلق إلى النسبة، والعدد المكتوب والمقروء هو الحقيقي دائمًا
+                let shown = theme::animated_value(ui.ctx(), egui::Id::new(("job_bar", started)), fraction, 0.25, 0.0);
+                let bar = ui.add(egui::ProgressBar::new(shown).fill(p.primary));
+                let text = format!("{done} / {total}");
+                // العدد أبيض فوق الجزء الممتلئ وبلون النص خارجه، فيُقرأ في السمتين
+                let edge = bar.rect.left() + (bar.rect.width() * shown).max(bar.rect.height());
+                let (full, empty) = bar.rect.split_left_right_at_x(edge);
+                for (part, color) in [(full, egui::Color32::WHITE), (empty, p.text)] {
+                    let at = bar.rect.left_center() + egui::vec2(10.0, 0.0);
+                    ui.painter().with_clip_rect(part.intersect(ui.clip_rect())).text(at, egui::Align2::LEFT_CENTER, &text, egui::FontId::proportional(15.0), color);
+                }
+                ui.ctx().accesskit_node_builder(bar.id, |b| {
+                    b.set_name(text);
+                    b.set_numeric_value((fraction as f64 * 100.0).floor());
+                });
+                ui.add_space(14.0);
+                let folders: Vec<(Icon, String)> = scene.iter().map(|key| (category_key_icon(key), category_title(key))).collect();
+                scene::show(ui, &folders, started.elapsed().as_secs_f32(), fraction, *restoring);
             }
             None => {}
         });
@@ -1004,6 +1033,8 @@ impl ArrayApp {
 
     fn preview_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let Some(preview) = &self.preview else { return };
+        let now = ctx.input(|i| i.time);
+        let opened = (now - *self.review_since.get_or_insert(now)) as f32;
         let p = pal();
         let mut decision: Option<bool> = None;
         let mut toggle_skipped = false;
@@ -1122,7 +1153,7 @@ impl ArrayApp {
                     ui.add_space(6.0);
                 }
                 let show_all;
-                (show_all, toggled) = if self.show_all { (false, None) } else { summary_cards(ui, &preview.plan, &self.options) };
+                (show_all, toggled) = if self.show_all { (false, None) } else { summary_cards(ui, &preview.plan, &self.options, opened) };
                 if show_all {
                     self.show_all = true;
                 }
@@ -1166,7 +1197,7 @@ impl ArrayApp {
         ui.add_space(12.0);
         theme::row(ui, |ui| {
             let label = format!("{} {}", tr("Organize", "رتّب"), count(preview.rows.len(), Noun::File));
-            if theme::button(ui, Kind::Primary, Some(Icon::Check), &label, true).clicked() {
+            if theme::button(ui, Kind::Primary, Some(Icon::Check), &label, !preview.rows.is_empty()).clicked() {
                 decision = Some(true);
             }
             if theme::button(ui, Kind::Secondary, None, tr("Back", "رجوع"), true).clicked() {
@@ -1191,19 +1222,22 @@ impl ArrayApp {
             if let Err(err) = self.storage.save_settings(&self.options) {
                 self.status_message = format!("⚠ {err}");
             }
+            // تبقى البطاقات معروضة حتى تصل الخطة الجديدة، فلا تومض شاشة الفحص بينهما
             if let Some(path) = self.selected_path.clone() {
-                self.preview = None;
                 self.start_planning(ctx, path);
             }
             return;
         }
         match decision {
+            // أثناء إعادة الفحص الخطة المعروضة قديمة: لا تُنفَّذ
+            Some(true) if self.job.is_some() => {}
             Some(true) => {
                 if let Some(preview) = self.preview.take() {
                     self.start_organizing(ctx, preview.plan);
                 }
             }
             Some(false) => {
+                self.job = None;
                 self.preview = None;
                 self.status_message = tr("Cancelled. No files were moved.", "أُلغي. لم يُنقل أي ملف.").to_string();
             }
@@ -1668,7 +1702,7 @@ fn size_label(bytes: u64) -> String {
 
 /// أيقونة مجلد الوجهة في المعاينة حسب نوعه
 /// مفتاح بطاقة في الملخص
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum CardKind {
     Category(&'static str),
     Naming(NamingGroup),
@@ -1683,12 +1717,22 @@ struct CardInput {
     kind: CardKind,
 }
 
+/// ظهور البطاقة `index` من `total` (0..1) بعد `opened` ثانية: التتابع كله 300ms مهما كان عددها
+fn card_entrance(opened: f32, index: usize, total: usize) -> f32 {
+    let delay = 0.15 * index as f32 / total.saturating_sub(1).max(1) as f32;
+    1.0 - (1.0 - ((opened - delay) / 0.15).clamp(0.0, 1.0)).powi(3)
+}
+
 /// بطاقات الملخص: العدد، وخمسة أمثلة «قبل ← بعد»، ومفتاح، وزر عرض الكل.
+/// `opened`: ثواني منذ فتح المراجعة، تدخل البطاقات تباعًا في أولها.
 /// تُرجع (هل ضُغط «عرض الكل»؟، وأي مفتاح تغيّر إلى أي حالة)
-fn summary_cards(ui: &mut egui::Ui, plan: &Plan, options: &Options) -> (bool, Option<(CardKind, bool)>) {
+fn summary_cards(ui: &mut egui::Ui, plan: &Plan, options: &Options, opened: f32) -> (bool, Option<(CardKind, bool)>) {
     let p = pal();
     let mut cards: Vec<CardInput> = Vec::new();
-    for (key, summary) in &plan.categories {
+    // الموقوفة تبقى في موضعها بين الفئات، خافتةً ومعها مفتاحها
+    let mut categories: Vec<_> = plan.categories.iter().chain(&plan.left_categories).collect();
+    categories.sort_by_key(|(key, _)| CATEGORY_ORDER.iter().position(|k| k == key).unwrap_or(CATEGORY_ORDER.len()));
+    for (key, summary) in categories {
         cards.push(CardInput {
             icon: category_key_icon(key),
             title: category_title(key),
@@ -1697,7 +1741,13 @@ fn summary_cards(ui: &mut egui::Ui, plan: &Plan, options: &Options) -> (bool, Op
             kind: CardKind::Category(key),
         });
     }
-    for (group, summary) in &plan.naming_groups {
+    // مجموعة تسمية موقوفة لا تعدّها الخطة، فتظهر بطاقتها بلا عدد ليُعاد تشغيلها
+    let mut groups: Vec<(NamingGroup, Summary)> = plan.naming_groups.clone();
+    if options.rename_files {
+        groups.extend(NAMING_GROUPS.into_iter().filter(|g| !options.naming_enabled(*g)).map(|g| (g, Summary::default())));
+    }
+    groups.sort_by_key(|(g, _)| format!("{g:?}"));
+    for (group, summary) in &groups {
         let (icon, title) = naming_group_card(*group);
         cards.push(CardInput {
             icon,
@@ -1707,7 +1757,7 @@ fn summary_cards(ui: &mut egui::Ui, plan: &Plan, options: &Options) -> (bool, Op
             kind: CardKind::Naming(*group),
         });
     }
-    if plan.duplicates > 0 {
+    if plan.duplicates > 0 || !options.move_duplicates {
         let review = plan.source.join(organizer::DUPLICATES_FOLDER);
         let examples = plan
             .moves
@@ -1735,11 +1785,21 @@ fn summary_cards(ui: &mut egui::Ui, plan: &Plan, options: &Options) -> (bool, Op
     // عمودان يملآن العرض تمامًا بينهما فراغ واحد، فتحاذي حافتاهما مربعات الإحصاء فوقهما
     let gap = 16.0;
     let width = ((ui.available_width() - gap) / 2.0).max(230.0);
+    let ui_moves = ui.style().animation_time > 0.0;
     {
         {
             // البطاقتان تبدآن من أعلى السطر نفسه؛ theme::row يوسّط عموديًا فتنزل القصيرة
             let top_row = if ar() { egui::Layout::right_to_left(egui::Align::Min) } else { egui::Layout::left_to_right(egui::Align::Min) };
-            for pair in cards.chunks(2) {
+            // الظهور متدرّج لكل بطاقة، والصعود للصف كله ويُخصم من الفراغ تحته فلا تتحرك الصفوف التالية
+            let enter = |index: usize| {
+                if ui_moves { card_entrance(opened, index, cards.len()) } else { 1.0 }
+            };
+            if enter(cards.len().saturating_sub(1)) < 1.0 {
+                ui.ctx().request_repaint();
+            }
+            for (row, pair) in cards.chunks(2).enumerate() {
+                let rise = 8.0 * (1.0 - enter(row * 2));
+                ui.add_space(rise);
                 ui.with_layout(top_row, |ui| {
                     let spacing = ui.spacing().item_spacing.x;
                     ui.spacing_mut().item_spacing.x = 0.0;
@@ -1752,27 +1812,54 @@ fn summary_cards(ui: &mut egui::Ui, plan: &Plan, options: &Options) -> (bool, Op
                             egui::Layout::top_down(egui::Align::Min),
                             |ui| {
                                 ui.spacing_mut().item_spacing.x = spacing;
+                                let shown = enter(row * 2 + i);
+                                if shown < 1.0 {
+                                    ui.set_opacity(shown);
+                                }
                                 theme::card(ui, |ui| {
                                     // الإطار يضيف 20 من كل جانب
                                     ui.set_width((width - 40.0).max(180.0));
-                                    theme::row(ui, |ui| {
-                                        icons::show(ui, card.icon, 18.0, p.accent);
-                                        ui.label(theme::strong(rtl::for_display(&card.title), 15.0)).speak();
-                                        ui.label(theme::strong(card.summary.count.to_string(), 15.0).color(p.accent));
+                                    // المستثناة تخفت محتواها، ويبقى مفتاحها وزرها واضحين
+                                    let dim_id = egui::Id::new(("card_dim", format!("{:?}", card.kind)));
+                                    let full = if card.enabled { 1.0 } else { 0.5 };
+                                    let dim = theme::animated_value(ui.ctx(), dim_id, full, 0.2, full);
+                                    theme::column(ui, |ui| {
+                                        if dim < 1.0 {
+                                            ui.set_opacity(shown * dim);
+                                        }
+                                        theme::row(ui, |ui| {
+                                            icons::show(ui, card.icon, 18.0, p.accent);
+                                            ui.label(theme::strong(rtl::for_display(&card.title), 15.0)).speak();
+                                            if card.summary.count > 0 {
+                                                ui.label(theme::strong(card.summary.count.to_string(), 15.0).color(p.accent));
+                                            }
+                                        });
+                                        ui.add_space(6.0);
+                                        if card.summary.count == 0 {
+                                            let note = match card.kind {
+                                                CardKind::Duplicates => t("Copies stay where they are.", "تبقى النسخ في مكانها."),
+                                                _ => t("These names stay as they are.", "تبقى هذه الأسماء كما هي."),
+                                            };
+                                            ui.label(theme::muted(note).small()).speak();
+                                        }
+                                        for (old, new) in &card.summary.examples {
+                                            // كل اسم يُجهَّز للعرض وحده، فلا يخلط اتجاه الاسم العربي ترتيب السطر كله.
+                                            // القديم في بداية السطر والسهم نحو الجديد: يمين ← يسار في العربية
+                                            if new.is_empty() {
+                                                // فئة موقوفة: الملف باقٍ في مكانه
+                                                ui.add(egui::Label::new(theme::muted(rtl::for_display(old)).small()).truncate(true)).speak_as(old);
+                                                continue;
+                                            }
+                                            let spoken = format!("{old}  →  {new}");
+                                            let (old, new) = (rtl::for_display(old), rtl::for_display(new));
+                                            let line = if ar() { format!("{new}  ←  {old}") } else { format!("{old}  →  {new}") };
+                                            ui.add(
+                                                egui::Label::new(RichText::new(line).small().color(p.muted))
+                                                .truncate(true),
+                                            )
+                                            .speak_as(&spoken);
+                                        }
                                     });
-                                    ui.add_space(6.0);
-                                    for (old, new) in &card.summary.examples {
-                                        // كل اسم يُجهَّز للعرض وحده، فلا يخلط اتجاه الاسم العربي ترتيب السطر كله.
-                                        // القديم في بداية السطر والسهم نحو الجديد: يمين ← يسار في العربية
-                                        let spoken = format!("{old}  →  {new}");
-                                        let (old, new) = (rtl::for_display(old), rtl::for_display(new));
-                                        let line = if ar() { format!("{new}  ←  {old}") } else { format!("{old}  →  {new}") };
-                                        ui.add(
-                                            egui::Label::new(RichText::new(line).small().color(p.muted))
-                                            .truncate(true),
-                                        )
-                                        .speak_as(&spoken);
-                                    }
                                     ui.add_space(8.0);
                                     let mut on = card.enabled;
                                     let state = if on { tr("Included", "مشمول") } else { tr("Skipped", "مستثنى") };
@@ -1788,11 +1875,26 @@ fn summary_cards(ui: &mut egui::Ui, plan: &Plan, options: &Options) -> (bool, Op
                         );
                     }
                 });
-                ui.add_space(gap);
+                ui.add_space(gap - rise);
             }
         }
     }
     (show_all, toggled)
+}
+
+const CATEGORY_ORDER: [&str; 7] = ["Pictures", "Videos", "Music", "Documents", "Archives", "Installers", "Recordings"];
+const NAMING_GROUPS: [NamingGroup; 6] =
+    [NamingGroup::Junk, NamingGroup::Whatsapp, NamingGroup::Screenshot, NamingGroup::Camera, NamingGroup::Recording, NamingGroup::Document];
+
+/// مجلدات المشهد حين لا توجد خطة (التراجع)
+const SCENE_FOLDERS: [&str; 4] = ["Pictures", "Videos", "Music", "Documents"];
+
+/// مجلدات مشهد الترتيب: أكبر أربع فئات في الخطة
+fn scene_folders(plan: &Plan) -> Vec<&'static str> {
+    let mut found: Vec<_> = plan.categories.iter().filter(|(_, s)| s.count > 0).map(|(key, s)| (*key, s.count)).collect();
+    found.sort_by(|a, b| b.1.cmp(&a.1));
+    found.truncate(SCENE_FOLDERS.len());
+    if found.is_empty() { SCENE_FOLDERS.to_vec() } else { found.into_iter().map(|(key, _)| key).collect() }
 }
 
 fn category_key_icon(key: &str) -> Icon {
@@ -1812,7 +1914,7 @@ fn category_title(key: &str) -> String {
     match key {
         "Pictures" => tr("Pictures", "الصور").to_string(),
         "Videos" => tr("Videos", "الفيديو").to_string(),
-        "Music" => tr("Audio", "الصوتيات").to_string(),
+        "Music" => tr("Music", "الصوتيات").to_string(),
         "Documents" => tr("Documents", "المستندات").to_string(),
         "Archives" => tr("Archives", "المضغوطات").to_string(),
         "Installers" => tr("Installers", "المثبّتات").to_string(),
@@ -1972,6 +2074,19 @@ impl eframe::App for ArrayApp {
 }
 
 impl ArrayApp {
+    /// مرحلة صفحة التنظيم: 0 الاختيار، 1 عمل جارٍ، 2 المراجعة، 3 النتيجة.
+    /// إعادة الفحص من المراجعة (خيار تغيّر أو عودة من صفحة) تبقى «مراجعة» فلا يتكرر التلاشي
+    fn stage(&self) -> u8 {
+        match &self.job {
+            _ if self.page != Page::Organize => 0,
+            _ if self.preview.is_some() => 2,
+            Some(Job::Planning(..)) if self.review_since.is_some() => 2,
+            Some(_) => 1,
+            None if self.outcome.is_some() => 3,
+            None => 0,
+        }
+    }
+
     fn page_panels(&mut self, ctx: &egui::Context) {
         let p = pal();
         self.sidebar(ctx);
@@ -2000,10 +2115,10 @@ impl ArrayApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(p.bg).inner_margin(egui::Margin::symmetric(32.0, 24.0)))
             .show(ctx, |ui| {
-                // عند تغيّر الصفحة: تظهر الجديدة بتلاشٍ وصعود 8px خلال 200ms (فوري إذا أُغلقت الحركة في ويندوز)
+                // عند تغيّر الصفحة أو مرحلة التنظيم: تظهر الجديدة بتلاشٍ وصعود 8px خلال 200ms (فوري إذا أُغلقت الحركة في ويندوز)
                 let now = ctx.input(|i| i.time);
                 let key = egui::Id::new("page-shown");
-                let page = self.page as u8;
+                let page = (self.page as u8, self.stage());
                 let start = ctx.memory_mut(|m| {
                     let slot = m.data.get_temp_mut_or_insert_with(key, || (page, f64::MIN));
                     if slot.0 != page {
@@ -2167,6 +2282,89 @@ mod tests {
         assert!(app.preview.is_none());
         wait_for_job(&mut app);
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// إيقاف فئة من أول لحظة في المراجعة: النقرة تعمل، والمراجعة تبقى معروضة بلا تلاشٍ ولا دخول جديد،
+    /// والخطة القديمة لا تُنفَّذ قبل وصول الجديدة
+    #[test]
+    fn toggling_a_category_keeps_the_review_on_screen() {
+        let root = temp_tree("ui_toggle", &["1.pdf", "clip.mp4", "sea.jpg", "a.mp3"]);
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        theme::apply(&ctx, true);
+        ctx.enable_accesskit();
+        let mut app = ArrayApp::new(&ctx, Storage::at(temp_tree("ui_toggle_appdata", &[])));
+        app.select_folder(root.clone());
+        let mut time = 0.0;
+        let mut frame = |app: &mut ArrayApp, events: Vec<egui::Event>| {
+            time += 0.016;
+            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 620.0)));
+            let out = ctx.run(egui::RawInput { screen_rect, time: Some(time), events, ..Default::default() }, |ctx| app.page_panels(ctx));
+            out.platform_output.accesskit_update.unwrap().nodes
+        };
+        let center = |nodes: &[(egui::accesskit::NodeId, egui::accesskit::Node)], label: &str| {
+            let b = nodes.iter().filter(|(_, n)| n.name() == Some(label) && n.role() != egui::accesskit::Role::StaticText).filter_map(|(_, n)| n.bounds()).min_by(|a, b| a.y0.total_cmp(&b.y0)).unwrap_or_else(|| panic!("لا يوجد: {label}"));
+            egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)
+        };
+        let click = |pos| {
+            let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            [vec![egui::Event::PointerMoved(pos)], vec![button(true)], vec![button(false)]]
+        };
+        let shown = || ctx.memory_mut(|m| m.data.get_temp::<((u8, u8), f64)>(egui::Id::new("page-shown")));
+
+        frame(&mut app, vec![]);
+        app.start_planning(&ctx, root.clone());
+        frame(&mut app, vec![]);
+        assert_eq!(app.stage(), 1);
+        wait_for_job(&mut app);
+        let nodes = frame(&mut app, vec![]);
+        assert_eq!(app.stage(), 2);
+        let (entered, faded) = (app.review_since, shown());
+
+        for events in click(center(&nodes, tr("Included", "مشمول"))) {
+            frame(&mut app, events);
+        }
+        assert!(app.preview.is_some() && matches!(app.job, Some(Job::Planning(..))), "النقرة أثناء الدخول لم تعمل");
+        let decide = format!("{} {}", tr("Organize", "رتّب"), count(4, Noun::File));
+        let nodes = frame(&mut app, vec![]);
+        for events in click(center(&nodes, &decide)) {
+            frame(&mut app, events);
+        }
+        assert!(app.preview.is_some() && matches!(app.job, Some(Job::Planning(..))), "نُفِّذت خطة قديمة");
+        wait_for_job(&mut app);
+        frame(&mut app, vec![]);
+        assert_eq!(app.preview.as_ref().unwrap().rows.len(), 3);
+        assert!(app.stage() == 2 && app.review_since == entered && shown() == faded, "تكرر الدخول أو التلاشي");
+
+        // بطاقة الفئة الموقوفة باقية بمفتاحها، وإيقاف كل شيء لا يُخرج من المراجعة
+        let skipped = tr("Skipped", "مستثنى");
+        for key in CATEGORY_ORDER {
+            app.options.set_category(key, false);
+        }
+        app.storage.save_settings(&app.options).unwrap();
+        app.start_planning(&ctx, root.clone());
+        wait_for_job(&mut app);
+        let nodes = frame(&mut app, vec![]);
+        assert!(app.preview.as_ref().unwrap().rows.is_empty());
+        for events in click(center(&nodes, &format!("{} {}", tr("Organize", "رتّب"), count(0, Noun::File)))) {
+            frame(&mut app, events);
+        }
+        assert!(app.job.is_none() && app.preview.is_some(), "نُفِّذت خطة فارغة");
+        for events in click(center(&nodes, skipped)) {
+            frame(&mut app, events);
+        }
+        wait_for_job(&mut app);
+        assert_eq!(app.preview.as_ref().unwrap().rows.len(), 1, "المفتاح لم يُعد الفئة");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn card_entrance_ends_in_300ms_for_any_number_of_cards() {
+        for total in [1, 2, 7, 15] {
+            assert_eq!(card_entrance(0.0, 0, total), 0.0);
+            assert!((0..total).all(|i| card_entrance(0.301, i, total) == 1.0));
+            assert!((1..total).all(|i| card_entrance(0.1, i, total) <= card_entrance(0.1, i - 1, total)));
+        }
     }
 
     /// كل صفحة تتمرر بالأسهم، وبإصبعين على لوحة اللمس أينما كان المؤشر، وبالسحب

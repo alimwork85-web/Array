@@ -572,7 +572,7 @@ pub fn toggle_row(ui: &mut egui::Ui, enabled: bool, on: &mut bool, title: &str, 
     changed
 }
 
-fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+pub fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
     let mix = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
     // مخلوط مسبق الضرب، فينتقل الشفاف إلى لون hover بلا وميض أسود (زر Ghost)
     Color32::from_rgba_premultiplied(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()), mix(a.a(), b.a()))
@@ -599,6 +599,11 @@ pub fn animated_value(ctx: &egui::Context, id: egui::Id, target: f32, seconds: f
         ctx.request_repaint();
     }
     from + (target - from) * ease_out(t)
+}
+
+/// ينسى الحركة السابقة: أول ظهور بعدها يكون في موضعه مباشرة
+fn forget_animation(ctx: &egui::Context, id: egui::Id) {
+    ctx.data_mut(|d| d.remove_temp::<(f32, f64, f32)>(id.with("animated_value")));
 }
 
 fn progress(now: f64, start: f64, seconds: f32) -> f32 {
@@ -713,6 +718,7 @@ fn balanced_rows(widths: &[f32], gap: f32, avail: f32) -> Vec<Vec<usize>> {
 pub fn segmented(ui: &mut egui::Ui, options: &[&str], selected: &mut usize) -> bool {
     let p = pal();
     let mut changed = false;
+    let id = ui.next_auto_id().with("segmented");
     // العرض يُحسب مسبقاً ليأخذ المكوّن عرض محتواه فقط (يتوسّط في شاشة الترحيب ويُحاذى لبداية السطر في غيرها)
     let width: f32 = options
         .iter()
@@ -725,6 +731,11 @@ pub fn segmented(ui: &mut egui::Ui, options: &[&str], selected: &mut usize) -> b
             // بعرض محتواه فقط (يتوسّط في شاشة الترحيب)، والخيار الأول عند بداية السطر
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
+                // التمييز ينزلق تحت النصوص إلى الخيار المختار. إن تغيّر العرض أو الترتيب (تبديل اللغة) يظهر في مكانه مباشرة
+                let origin = ui.max_rect().left();
+                let highlight = ui.painter().add(egui::Shape::Noop);
+                let layout = (ar(), width.to_bits());
+                let same = ui.data_mut(|d| std::mem::replace(d.get_temp_mut_or(id, layout), layout) == layout);
                 let order: Vec<usize> = if ar() { (0..options.len()).rev().collect() } else { (0..options.len()).collect() };
                 for i in order {
                     let option = &options[i];
@@ -734,7 +745,16 @@ pub fn segmented(ui: &mut egui::Ui, options: &[&str], selected: &mut usize) -> b
                     let (rect, response) = ui.allocate_exact_size(egui::vec2(galley.size().x + 28.0, 30.0), egui::Sense::click());
                     response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, active, *option));
                     if active {
-                        ui.painter().rect(rect, 7.0, p.surface, Stroke::new(1.0_f32, p.border));
+                        let slide = |name: &str, goal: f32| {
+                            let id = id.with(name);
+                            if !same {
+                                forget_animation(ui.ctx(), id);
+                            }
+                            animated_value(ui.ctx(), id, goal, 0.18, goal)
+                        };
+                        let (x, w) = (origin + slide("x", rect.left() - origin), slide("w", rect.width()));
+                        let shown = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(w, rect.height()));
+                        ui.painter().set(highlight, egui::Shape::Rect(egui::epaint::RectShape::new(shown, 7.0, p.surface, Stroke::new(1.0_f32, p.border))));
                     } else if response.hovered() {
                         ui.painter().rect_filled(rect, 7.0, p.hover);
                     }
@@ -824,5 +844,35 @@ mod tests {
         let mid = lerp_color(Color32::TRANSPARENT, hover, 0.5);
         assert!(mid.a() > 0 && mid.a() < 255);
         assert_eq!(lerp_color(Color32::RED, Color32::GREEN, 1.0), Color32::GREEN);
+    }
+
+    /// التمييز ينزلق عند الاختيار، ويظهر في مكانه مباشرة إذا تغيّر عرض الخيارات (تبديل اللغة)
+    #[test]
+    fn segmented_highlight_slides_but_snaps_on_a_new_layout() {
+        // الاتجاهان: يسار ويمين (العربية)
+        for side in [egui::Align::Min, egui::Align::Max] {
+            let ctx = egui::Context::default();
+            let mut time = 0.0;
+            let mut left = |options: &[&str], mut selected: usize| {
+                time += 0.016;
+                let out = ctx.run(egui::RawInput { time: Some(time), ..Default::default() }, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| ui.with_layout(egui::Layout::top_down(side), |ui| segmented(ui, options, &mut selected)));
+                });
+                out.shapes.iter().find_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) if r.fill == pal().surface => Some(r.rect.left()).filter(|x| x.is_finite()),
+                    _ => None,
+                })
+            };
+            let short = ["one", "two", "three"];
+            left(&short, 0);
+            let first = left(&short, 0).unwrap();
+            left(&short, 2);
+            let mid = left(&short, 2).unwrap();
+            let end = (0..30).map(|_| left(&short, 2).unwrap()).last().unwrap();
+            assert!(first != mid && mid != end && (first < mid) == (mid < end), "لم ينزلق: {first} {mid} {end}");
+            let long = ["a longer one", "a longer two", "a longer three"];
+            let snapped = left(&long, 1).unwrap();
+            assert_eq!(left(&long, 1).unwrap(), snapped);
+        }
     }
 }
