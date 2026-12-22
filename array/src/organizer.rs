@@ -1642,11 +1642,39 @@ pub(crate) mod tests {
         assert_eq!(group("عل", "x").0, "Single Tracks");
     }
 
+    /// مجلدات temp_tree التي أنشأها الاختبار الجاري: تُحذف مع نهاية خيطه، نجح أو فشل
+    struct TempTrees(Vec<PathBuf>);
+
+    impl Drop for TempTrees {
+        fn drop(&mut self) {
+            for root in &self.0 {
+                let _ = fs::remove_dir_all(root);
+            }
+        }
+    }
+
+    thread_local!(static TEMP_TREES: std::cell::RefCell<TempTrees> = const { std::cell::RefCell::new(TempTrees(Vec::new())) });
+
+    #[test]
+    fn temp_trees_are_removed_even_when_a_test_fails() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let failing = std::thread::spawn(move || {
+            let root = temp_tree("cleanup", &["a/1.txt"]);
+            tx.send((root.join("a/1.txt").exists(), root)).unwrap();
+            // كالفشل في اختبار، دون طباعة رسالة panic
+            std::panic::resume_unwind(Box::new(()));
+        });
+        assert!(failing.join().is_err());
+        let (created, root) = rx.recv().unwrap();
+        assert!(created && !root.exists());
+    }
+
     /// مجلد مؤقت فيه ملفات وهمية فارغة — لا يلمس أي بيانات حقيقية
     pub(crate) fn temp_tree(name: &str, files: &[&str]) -> PathBuf {
         let root = std::env::temp_dir().join(format!("array_test_{}_{}", name, std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
+        TEMP_TREES.with_borrow_mut(|trees| trees.0.push(root.clone()));
         for f in files {
             let p = root.join(f);
             fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -2393,9 +2421,7 @@ trailer
     fn duplicates_never_leave_the_review_folder_without_an_original() {
         for (label, options) in [("افتراضي", Options::default()), ("إعادة بناء", rebuild())] {
             for run in 1..=2 {
-                let root = std::env::temp_dir().join(format!("array_test_dups_twice_{}_{run}", std::process::id()));
-                let _ = fs::remove_dir_all(&root);
-                fs::create_dir_all(&root).unwrap();
+                let root = temp_tree(&format!("dups_twice_{run}"), &[]);
                 for name in ["عقد.txt", "عقد (1).txt", "عقد (2).txt"] {
                     fs::write(root.join(name), b"same bytes").unwrap();
                     set_modified(&root.join(name), 1_700_000_000);
