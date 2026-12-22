@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/alimwork85-web/Array/releases/latest/download/Array-2.3.0.exe"><b>⬇ تنزيل Array 2.3.0 لويندوز</b></a>
+  <a href="https://github.com/alimwork85-web/Array/releases/latest/download/Array-2.3.1.exe"><b>⬇ تنزيل Array 2.3.1 لويندوز</b></a>
   &nbsp;·&nbsp;
   <a href="https://github.com/alimwork85-web/Array/releases">كل الإصدارات</a>
   &nbsp;·&nbsp;
@@ -85,7 +85,7 @@
 ## التنزيل والتشغيل
 
 - **المتطلبات:** ويندوز 10 أو 11 (64 بت). لا يحتاج إنترنت ولا تثبيت أي شيء آخر.
-- **التشغيل:** نزّل [`Array-2.3.0.exe`](https://github.com/alimwork85-web/Array/releases/latest/download/Array-2.3.0.exe) (حوالي 9 MB) وشغّله مباشرة. يمكنك وضعه في أي مجلد وعمل اختصار له.
+- **التشغيل:** نزّل [`Array-2.3.1.exe`](https://github.com/alimwork85-web/Array/releases/latest/download/Array-2.3.1.exe) (حوالي 9 MB) وشغّله مباشرة. يمكنك وضعه في أي مجلد وعمل اختصار له.
 - **تحذير ويندوز (SmartScreen):** قد يظهر عند أول تشغيل لأن الملف غير موقّع رقمياً. اختر «مزيد من المعلومات» ثم «تشغيل على أي حال».
 - **الإعدادات وسجل التراجع** تُحفظ في `%APPDATA%\Array`. لإزالة البرنامج احذف ملف `exe` وهذا المجلد.
 
@@ -151,7 +151,7 @@ cargo test
 </p>
 
 <p align="center">
-  <a href="https://github.com/alimwork85-web/Array/releases/latest/download/Array-2.3.0.exe"><b>⬇ Download Array 2.3.0 for Windows</b></a>
+  <a href="https://github.com/alimwork85-web/Array/releases/latest/download/Array-2.3.1.exe"><b>⬇ Download Array 2.3.1 for Windows</b></a>
   &nbsp;·&nbsp;
   <a href="https://github.com/alimwork85-web/Array/releases">All releases</a>
 </p>
@@ -205,7 +205,7 @@ The app is a single 8.5 MB file, and nothing keeps running after you close it.
 ### Download & run
 
 - **Requirements:** Windows 10 or 11 (64-bit). No internet and nothing else to install.
-- **Run:** download [`Array-2.3.0.exe`](https://github.com/alimwork85-web/Array/releases/latest/download/Array-2.3.0.exe) (about 9 MB) and run it directly — it is portable; put it in any folder and make a shortcut.
+- **Run:** download [`Array-2.3.1.exe`](https://github.com/alimwork85-web/Array/releases/latest/download/Array-2.3.1.exe) (about 9 MB) and run it directly — it is portable; put it in any folder and make a shortcut.
 - **Windows SmartScreen** may warn on first run because the file is not code-signed. Choose *More info* → *Run anyway*.
 - **Settings and the undo record** are stored in `%APPDATA%\Array`. To remove the app, delete the `.exe` and that folder.
 
