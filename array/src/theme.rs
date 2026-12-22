@@ -99,7 +99,8 @@ pub fn install_fonts(ctx: &egui::Context) {
     let mut load = |name: &str, file: &str| -> bool {
         match std::fs::read(format!("C:\\Windows\\Fonts\\{file}")) {
             Ok(bytes) => {
-                fonts.font_data.insert(name.to_owned(), egui::FontData::from_owned(bytes));
+                // تُحمَّل مرة وتبقى حتى الإغلاق؛ from_owned يجعل egui يحتفظ بثلاث نسخ من كل ملف
+                fonts.font_data.insert(name.to_owned(), egui::FontData::from_static(bytes.leak()));
                 true
             }
             Err(_) => false,

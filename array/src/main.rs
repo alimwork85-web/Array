@@ -1994,6 +1994,8 @@ fn table_cell(ui: &mut egui::Ui, width: f32, height: f32, text: &str, color: egu
 impl eframe::App for ArrayApp {
     /// أسهم لوحة المفاتيح وPage Up/Down وHome/End تمرّر الصفحة الظاهرة (لا حقول نص في البرنامج)
     fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        // صورة الحروف في egui بعرض 8192 افتراضيًا ومعظمها فارغ، ونصفها يكفي ويوفّر نحو 6 MB
+        input.max_texture_side = input.max_texture_side.map(|side| side.min(4096));
         if self.confirm_undo || self.confirm_trash {
             return;
         }
