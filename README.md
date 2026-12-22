@@ -32,6 +32,10 @@
   <img src="docs/screenshots/welcome-ar.png" width="760" alt="شاشة الترحيب">
 </p>
 
+<p align="center">
+  <img src="docs/array.gif" width="760" alt="ملفات مبعثرة تدخل مجلداتها، ثم المراجعة والترتيب والتراجع في التطبيق">
+</p>
+
 ## لماذا Array؟
 
 مجلد التنزيلات، ومجلد الصور المنقولة من الجوال، ومجلد المقاطع الصوتية… تتراكم فيها آلاف الملفات بأسماء مثل `IMG_2353.MP4` و`4749d951].mp3` و`صوت (1) (2).mp3`. ترتيبها يدوياً يأخذ أياماً. Array يقوم بذلك في دقائق، وبحذر:
@@ -66,6 +70,17 @@
 <p align="center">
   <img src="docs/screenshots/settings-ar.png" width="760" alt="الإعدادات">
 </p>
+
+## كم يستهلك من جهازك؟
+
+| | وهو مفتوح بلا عمل | أثناء ترتيب 816 ملفًا |
+|---|---|---|
+| **المعالج** | 0% | نحو 8% من المعالج كله في أعلى لحظة |
+| **الذاكرة** | نحو 115 MB | نحو 125 MB |
+
+حجم البرنامج ملف واحد من 8.5 MB، ولا يترك شيئًا يعمل في الخلفية بعد إغلاقه.
+
+<sub>قيس على النسخة 2.3.0 المنشورة، 3 مرات، بملفات تجريبية صغيرة على جهاز بمعالج Ryzen 7 250 (16 خيطًا) وذاكرة 30 GB. تختلف الأرقام من جهاز لآخر.</sub>
 
 ## التنزيل والتشغيل
 
@@ -145,6 +160,10 @@ cargo test
   <img src="docs/screenshots/preview-en.png" width="760" alt="Preview before organizing">
 </p>
 
+<p align="center">
+  <img src="docs/array.gif" width="760" alt="Scattered files going into their folders, then review, organize and undo in the app">
+</p>
+
 ### Why Array?
 
 Downloads, photos copied from your phone, audio collections… they pile up with thousands of files named `IMG_2353.MP4`, `4749d951].mp3` or `voice (1) (2).mp3`. Sorting them by hand takes days. Array does it in minutes — carefully:
@@ -171,6 +190,17 @@ Downloads, photos copied from your phone, audio collections… they pile up with
 1. **Choose a folder** with *Browse* or by dragging it onto the window.
 2. **Review the preview**: file counts, folders to be created, protected folders, and a table of every file and its new place.
 3. **Organize** — and if you don't like the result, open *History* and press *Undo last organize*.
+
+### What does it use?
+
+| | Open and idle | While organizing 816 files |
+|---|---|---|
+| **CPU** | 0% | about 8% of the whole CPU at its peak |
+| **Memory** | about 115 MB | about 125 MB |
+
+The app is a single 8.5 MB file, and nothing keeps running after you close it.
+
+<sub>Measured on the published 2.3.0 build, 3 runs, with small test files on a Ryzen 7 250 (16 threads) with 30 GB of memory. Your numbers will vary.</sub>
 
 ### Download & run
 
