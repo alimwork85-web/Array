@@ -100,7 +100,7 @@ pub fn install_fonts(ctx: &egui::Context) {
         match std::fs::read(format!("C:\\Windows\\Fonts\\{file}")) {
             Ok(bytes) => {
                 // تُحمَّل مرة وتبقى حتى الإغلاق؛ from_owned يجعل egui يحتفظ بثلاث نسخ من كل ملف
-                fonts.font_data.insert(name.to_owned(), egui::FontData::from_static(bytes.leak()));
+                fonts.font_data.insert(name.to_owned(), std::sync::Arc::new(egui::FontData::from_static(bytes.leak())));
                 true
             }
             Err(_) => false,
@@ -113,8 +113,8 @@ pub fn install_fonts(ctx: &egui::Context) {
 
     // IBM Plex Sans Arabic مضمّن في البرنامج (رخصة OFL في assets/fonts): عائلة واحدة للعربي واللاتيني،
     // ويأتي أولاً حتى لا يرسم Segoe UI الحروف العربية بخطه. Segoe وTahoma بعده احتياطاً
-    fonts.font_data.insert("plex".to_owned(), egui::FontData::from_static(include_bytes!("../assets/fonts/IBMPlexSansArabic-Regular.ttf")));
-    fonts.font_data.insert("plex-semibold".to_owned(), egui::FontData::from_static(include_bytes!("../assets/fonts/IBMPlexSansArabic-SemiBold.ttf")));
+    fonts.font_data.insert("plex".to_owned(), std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../assets/fonts/IBMPlexSansArabic-Regular.ttf"))));
+    fonts.font_data.insert("plex-semibold".to_owned(), std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../assets/fonts/IBMPlexSansArabic-SemiBold.ttf"))));
     let fallback: Vec<String> = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
     let family = |lead: &str, main: Option<&str>, arabic: Option<&str>| -> Vec<String> {
         std::iter::once(lead).chain(main).chain(arabic).map(str::to_owned).chain(fallback.iter().cloned()).collect()
@@ -140,6 +140,9 @@ pub fn install_fonts(ctx: &egui::Context) {
 /// تطبيق السمة (تُستدعى عند البدء وعند تغيير الفاتح/الداكن)
 pub fn apply(ctx: &egui::Context, dark: bool) {
     IS_DARK.store(dark, Ordering::Relaxed);
+    // السمة يديرها التطبيق نفسه: تُثبَّت في egui حتى لا يبدّلها وحده عند تغيّر سمة ويندوز
+    // (كان ذلك follow_system_theme: false قبل egui 0.34)
+    ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
     let p = pal();
     let mut visuals = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
     visuals.panel_fill = p.bg;
@@ -150,9 +153,9 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
     visuals.selection.bg_fill = p.primary;
     visuals.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
     visuals.hyperlink_color = p.accent;
-    visuals.window_rounding = Rounding::same(14.0);
+    visuals.window_corner_radius = Rounding::same(14);
     visuals.window_stroke = Stroke::new(1.0_f32, p.border);
-    visuals.window_shadow = egui::epaint::Shadow { offset: egui::vec2(0.0, 8.0), blur: 28.0, spread: 0.0, color: Color32::from_black_alpha(if dark { 120 } else { 40 }) };
+    visuals.window_shadow = egui::epaint::Shadow { offset: [0, 8], blur: 28, spread: 0, color: Color32::from_black_alpha(if dark { 120 } else { 40 }) };
     visuals.popup_shadow = visuals.window_shadow;
     for w in [
         &mut visuals.widgets.noninteractive,
@@ -161,7 +164,7 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
         &mut visuals.widgets.active,
         &mut visuals.widgets.open,
     ] {
-        w.rounding = Rounding::same(8.0);
+        w.corner_radius = Rounding::same(8);
     }
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.border);
     visuals.widgets.inactive.weak_bg_fill = p.chip;
@@ -289,15 +292,15 @@ pub trait Speak: Sized {
 impl Speak for egui::Response {
     fn speak(self) -> Self {
         self.ctx.accesskit_node_builder(self.id, |b| {
-            if let Some(name) = b.name().and_then(rtl::original) {
-                b.set_name(name);
+            if let Some(name) = b.label().and_then(rtl::original) {
+                b.set_label(name);
             }
         });
         self
     }
 
     fn speak_as(self, name: &str) -> Self {
-        self.ctx.accesskit_node_builder(self.id, |b| b.set_name(name));
+        self.ctx.accesskit_node_builder(self.id, |b| b.set_label(name));
         self
     }
 }
@@ -329,11 +332,11 @@ pub fn para(ui: &mut egui::Ui, text: &str, size: f32, color: Color32, semibold: 
     // الإنجليزية تمر بالتقسيم نفسه (بلا عكس) لتأخذ قاعدة «لا كلمة وحيدة في آخر الفقرة»
     let shape = |line: &str| if ar() { rtl::rtl_line(line) } else { line.to_string() };
     let width = ui.available_width().max(80.0);
-    let lines = rtl::wrap_lines(text, width, |line| ui.fonts(|f| f.layout_no_wrap(shape(line), font.clone(), color).size().x));
+    let lines = rtl::wrap_lines(text, width, |line| ui.fonts_mut(|f| f.layout_no_wrap(shape(line), font.clone(), color).size().x));
     column(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         for line in lines {
-            ui.add(egui::Label::new(RichText::new(shape(&line)).font(font.clone()).color(color)).wrap(false)).speak();
+            ui.add(egui::Label::new(RichText::new(shape(&line)).font(font.clone()).color(color)).wrap_mode(egui::TextWrapMode::Extend)).speak();
         }
     });
 }
@@ -345,7 +348,7 @@ pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
         .fill(p.surface)
         .stroke(Stroke::new(1.0_f32, p.border))
         .rounding(12.0)
-        .inner_margin(egui::Margin::same(20.0))
+        .inner_margin(egui::Margin::same(20))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             column(ui, add).inner
@@ -424,7 +427,7 @@ pub fn icon_text(ui: &mut egui::Ui, icon: Icon, text: RichText, color: Color32) 
     row(ui, |ui| {
         icons::show(ui, icon, 16.0, color);
         // النص الطويل (مثل المسارات) ينتقل لسطر جديد بدل تجاوز حافة البطاقة
-        ui.add(egui::Label::new(text).wrap(true)).speak();
+        ui.add(egui::Label::new(text).wrap()).speak();
     })
     .response
 }
@@ -448,7 +451,7 @@ pub fn button(ui: &mut egui::Ui, kind: Kind, icon: Option<Icon>, text: &str, ena
     let width = (probe.size().x + icon_space + 32.0).max(if kind == Kind::Primary { 180.0 } else { 0.0 });
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
     // اسم الزر لقارئ الشاشة وأدوات ويندوز
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, text));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, text));
 
     let hovered = enabled && response.hovered();
     let pressed = enabled && response.is_pointer_button_down_on();
@@ -464,9 +467,9 @@ pub fn button(ui: &mut egui::Ui, kind: Kind, icon: Option<Icon>, text: &str, ena
     let fill = if enabled { lerp_color(base, over, hover_t) } else { base };
     // الضغط يصغّر المرسوم إلى 0.97 حول المركز فقط؛ الحجم المحجوز لا يتغيّر
     let rect_drawn = if pressed { egui::Rect::from_center_size(rect.center(), rect.size() * 0.97) } else { rect };
-    ui.painter().rect(rect_drawn, 8.0, fill, Stroke::new(1.0_f32, border));
+    ui.painter().rect(rect_drawn, 8.0, fill, Stroke::new(1.0_f32, border), egui::StrokeKind::Middle);
     if response.has_focus() {
-        ui.painter().rect_stroke(rect.expand(2.0), 10.0, Stroke::new(2.0_f32, p.accent));
+        ui.painter().rect_stroke(rect.expand(2.0), 10.0, Stroke::new(2.0_f32, p.accent), egui::StrokeKind::Middle);
     }
 
     let text_width = probe.size().x;
@@ -492,7 +495,7 @@ pub fn nav_item(ui: &mut egui::Ui, icon: Icon, text: &str, selected: bool, enabl
     let p = pal();
     let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 42.0), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
     // زر (يدعم أمر "الضغط" في أدوات ويندوز وقارئ الشاشة)، والحالة المختارة ظاهرة بصرياً
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, text));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, text));
     let hovered = enabled && response.hovered();
     let rtl = ar();
     if selected {
@@ -506,7 +509,7 @@ pub fn nav_item(ui: &mut egui::Ui, icon: Icon, text: &str, selected: bool, enabl
     }
     if response.has_focus() {
         // إطار التركيز للوحة المفاتيح: خط رفيع شبه شفاف، لا إطار سميك يغطي العنصر المختار
-        ui.painter().rect_stroke(rect.shrink(0.5), 8.0, Stroke::new(1.0_f32, p.accent.gamma_multiply(0.5)));
+        ui.painter().rect_stroke(rect.shrink(0.5), 8.0, Stroke::new(1.0_f32, p.accent.gamma_multiply(0.5)), egui::StrokeKind::Middle);
     }
     let color = if !enabled {
         p.muted.gamma_multiply(0.7)
@@ -544,12 +547,12 @@ pub fn toggle_row(ui: &mut egui::Ui, enabled: bool, on: &mut bool, title: &str, 
             *on = !*on;
             changed = true;
         }
-        response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, *on, title));
+        response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, *on, title));
         let t = ui.ctx().animate_bool(response.id, *on);
         let fill = if !enabled { p.toggle_off.gamma_multiply(0.6) } else { lerp_color(p.toggle_off, p.primary, t) };
         ui.painter().rect_filled(rect, 12.0, fill);
         if response.has_focus() {
-            ui.painter().rect_stroke(rect.expand(2.0), 14.0, Stroke::new(2.0_f32, p.accent));
+            ui.painter().rect_stroke(rect.expand(2.0), 14.0, Stroke::new(2.0_f32, p.accent), egui::StrokeKind::Middle);
         }
         // في العربية "تشغيل" هو جهة اليسار، كما في ويندوز بالعربية
         let (off_x, on_x) = if ar() { (rect.right() - 12.0, rect.left() + 12.0) } else { (rect.left() + 12.0, rect.right() - 12.0) };
@@ -622,7 +625,7 @@ pub fn stat(ui: &mut egui::Ui, width: f32, icon: Icon, value: usize, label: &str
         .fill(p.surface)
         .stroke(Stroke::new(1.0_f32, p.border))
         .rounding(RADIUS)
-        .inner_margin(egui::Margin::symmetric(14.0, 12.0))
+        .inner_margin(egui::Margin::symmetric(14, 12))
         .show(ui, |ui| {
             // داخل صف أفقي: المحتوى عمودي والعرض ثابت حتى لا يتجاوز الصف حافة النافذة
             ui.set_width(width);
@@ -637,12 +640,13 @@ pub fn stat(ui: &mut egui::Ui, width: f32, icon: Icon, value: usize, label: &str
                     let cell = ui.painter().layout_no_wrap("0".repeat(value.to_string().len()), font.clone(), color).size().x;
                     let (rect, response) = ui.allocate_exact_size(egui::vec2(cell, 28.0), egui::Sense::hover());
                     // الرقم يُرسم رسمًا، فيُعطى لقارئ الشاشة قيمته النهائية نصًا
-                    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, value.to_string()));
+                    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, value.to_string()));
                     let galley = ui.painter().layout_no_wrap((counted.round() as usize).to_string(), font, color);
                     let x = if ar() { rect.right() - galley.size().x } else { rect.left() };
                     ui.painter().galley(egui::pos2(x, rect.center().y - galley.size().y / 2.0), galley, color);
                 });
-                ui.add(egui::Label::new(RichText::new(show(label)).small().color(p.muted)).truncate(!ar())).speak();
+                let caption = egui::Label::new(RichText::new(show(label)).small().color(p.muted));
+                ui.add(if ar() { caption } else { caption.truncate() }).speak();
             });
         });
 }
@@ -728,7 +732,7 @@ pub fn segmented(ui: &mut egui::Ui, options: &[&str], selected: &mut usize) -> b
         + 2.0 * (options.len().saturating_sub(1)) as f32
         + 6.0;
     ui.allocate_ui(egui::vec2(width, 36.0), |ui| {
-        egui::Frame::none().fill(p.chip).rounding(9.0).inner_margin(egui::Margin::same(3.0)).show(ui, |ui| {
+        egui::Frame::none().fill(p.chip).rounding(9.0).inner_margin(egui::Margin::same(3)).show(ui, |ui| {
             // بعرض محتواه فقط (يتوسّط في شاشة الترحيب)، والخيار الأول عند بداية السطر
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
@@ -744,7 +748,7 @@ pub fn segmented(ui: &mut egui::Ui, options: &[&str], selected: &mut usize) -> b
                     let label = rtl::for_display(option);
                     let galley = ui.painter().layout_no_wrap(label.clone(), FontId::proportional(14.0), p.text);
                     let (rect, response) = ui.allocate_exact_size(egui::vec2(galley.size().x + 28.0, 30.0), egui::Sense::click());
-                    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, active, *option));
+                    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, active, *option));
                     if active {
                         let slide = |name: &str, goal: f32| {
                             let id = id.with(name);
@@ -755,7 +759,7 @@ pub fn segmented(ui: &mut egui::Ui, options: &[&str], selected: &mut usize) -> b
                         };
                         let (x, w) = (origin + slide("x", rect.left() - origin), slide("w", rect.width()));
                         let shown = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(w, rect.height()));
-                        ui.painter().set(highlight, egui::Shape::Rect(egui::epaint::RectShape::new(shown, 7.0, p.surface, Stroke::new(1.0_f32, p.border))));
+                        ui.painter().set(highlight, egui::Shape::Rect(egui::epaint::RectShape::new(shown, 7.0, p.surface, Stroke::new(1.0_f32, p.border), egui::StrokeKind::Middle)));
                     } else if response.hovered() {
                         ui.painter().rect_filled(rect, 7.0, p.hover);
                     }

@@ -100,11 +100,11 @@ fn folder_back(painter: &egui::Painter, center: Pos2, papers: usize, rtl: bool) 
     let border = Stroke::new(1.0_f32, p.border);
     // لسان المجلد عند بداية السطر
     let x = if rtl { body.right() - 34.0 } else { body.left() };
-    painter.rect(Rect::from_min_size(pos2(x, body.top() - 7.0), vec2(34.0, 18.0)), 5.0, p.chip, border);
-    painter.rect(body, 8.0, p.chip, border);
+    painter.rect(Rect::from_min_size(pos2(x, body.top() - 7.0), vec2(34.0, 18.0)), 5.0, p.chip, border, egui::StrokeKind::Middle);
+    painter.rect(body, 8.0, p.chip, border, egui::StrokeKind::Middle);
     for i in 0..papers {
         let sheet = Rect::from_center_size(pos2(center.x, body.top() + 22.0 - 5.0 * i as f32), vec2(66.0 - 6.0 * i as f32, 30.0));
-        painter.rect(sheet, 3.0, p.surface, border);
+        painter.rect(sheet, 3.0, p.surface, border, egui::StrokeKind::Middle);
     }
 }
 
@@ -112,8 +112,8 @@ fn folder_front(painter: &egui::Painter, center: Pos2, icon: Icon, title: &str, 
     let p = pal();
     let body = Rect::from_center_size(center, FOLDER);
     let front = Rect::from_min_max(pos2(body.left(), body.top() + 14.0), body.max);
-    let rounding = Rounding { nw: 4.0, ne: 4.0, sw: 8.0, se: 8.0 };
-    painter.rect(front, rounding, p.selected, Stroke::new(1.0 + landing.max(0.0), theme::lerp_color(p.border, p.accent, landing.max(0.0))));
+    let rounding = Rounding { nw: 4, ne: 4, sw: 8, se: 8 };
+    painter.rect(front, rounding, p.selected, Stroke::new(1.0 + landing.max(0.0), theme::lerp_color(p.border, p.accent, landing.max(0.0))), egui::StrokeKind::Middle);
     icons::paint(painter, Rect::from_center_size(front.center(), vec2(24.0, 24.0)), icon, p.accent, 0.0);
     painter.text(pos2(center.x, body.bottom() + 6.0), Align2::CENTER_TOP, theme::show(title), FontId::proportional(13.0), p.muted);
 }
