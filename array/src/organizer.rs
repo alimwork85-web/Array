@@ -605,7 +605,16 @@ impl OrganizerEngine {
     fn copy_new(src: &Path, dst: &Path) -> std::io::Result<()> {
         let mut input = fs::File::open(src)?;
         let mut output = fs::OpenOptions::new().write(true).create_new(true).open(dst)?;
-        std::io::copy(&mut input, &mut output).and_then(|_| output.sync_all())
+        std::io::copy(&mut input, &mut output)?;
+        // النسخ ينشئ ملفًا بتاريخ اليوم، والتسمية تعتمد على تاريخ التعديل، فننقله كما يفعل fs::rename.
+        // فشل ضبطه يُفشل النقل كله فيبقى الأصل مكانه، بدل نقل صامت يضيع معه التاريخ.
+        let meta = input.metadata()?;
+        let mut times = fs::FileTimes::new().set_modified(meta.modified()?);
+        if let Ok(accessed) = meta.accessed() {
+            times = times.set_accessed(accessed);
+        }
+        output.set_times(times)?;
+        output.sync_all()
     }
 
     /// حذف المجلدات التي فرغت، صعوداً حتى المجلد المختار (ولا يُحذف هو أبداً).
@@ -1667,6 +1676,19 @@ pub(crate) mod tests {
         assert!(failing.join().is_err());
         let (created, root) = rx.recv().unwrap();
         assert!(created && !root.exists());
+    }
+
+    /// النقل بين قرصين يمر عبر copy_new، فيجب أن يصل الملف بتاريخ تعديله الأصلي
+    #[test]
+    fn copying_keeps_the_modified_date() {
+        let root = temp_tree("copy_date", &["a.jpg"]);
+        let (src, dst) = (root.join("a.jpg"), root.join("b.jpg"));
+        fs::write(&src, b"data").unwrap();
+        let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_500_000_000);
+        fs::File::options().write(true).open(&src).unwrap().set_times(fs::FileTimes::new().set_modified(old)).unwrap();
+        OrganizerEngine::copy_new(&src, &dst).unwrap();
+        assert_eq!(fs::read(&dst).unwrap(), b"data");
+        assert_eq!(fs::metadata(&dst).unwrap().modified().unwrap(), old);
     }
 
     /// مجلد مؤقت فيه ملفات وهمية فارغة — لا يلمس أي بيانات حقيقية
