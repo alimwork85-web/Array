@@ -46,8 +46,6 @@ fn main() -> eframe::Result<()> {
             .with_min_inner_size([900.0, 620.0])
             .with_drag_and_drop(true)
             .with_icon(Arc::new(icon)),
-        // السمة يديرها التطبيق نفسه (تتبع ويندوز أو اختيار المستخدم)
-        follow_system_theme: false,
         ..Default::default()
     };
 
@@ -56,7 +54,7 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(|cc| {
             theme::install_fonts(&cc.egui_ctx);
-            Box::new(ArrayApp::new(&cc.egui_ctx, Storage::default_location()))
+            Ok(Box::new(ArrayApp::new(&cc.egui_ctx, Storage::default_location())))
         }),
     )
 }
@@ -663,7 +661,7 @@ impl ArrayApp {
             // الهوامش داخل إطار ثانٍ: egui يجعل عرض المحتوى نفسه 228 فيتجاوز الإطار حافة النافذة اليمنى
             .frame(egui::Frame::none().fill(p.sidebar))
             .show(ctx, |ui| {
-                egui::Frame::none().inner_margin(egui::Margin::symmetric(14.0, 22.0)).show(ui, |ui| self.sidebar_contents(ui));
+                page_a11y(ui, |ui| egui::Frame::none().inner_margin(egui::Margin::symmetric(14, 22)).show(ui, |ui| self.sidebar_contents(ui)));
             });
     }
 
@@ -759,7 +757,7 @@ impl ArrayApp {
                         .fill(if hovering { p.selected } else { p.inset })
                         .stroke(egui::Stroke::new(if hovering { 2.0_f32 } else { 1.0_f32 }, if hovering { p.accent } else { p.border }))
                         .rounding(theme::RADIUS)
-                        .inner_margin(egui::Margin::same(20.0))
+                        .inner_margin(egui::Margin::same(20))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             match self.selected_path.clone() {
@@ -1020,7 +1018,7 @@ impl ArrayApp {
                     ui.painter().with_clip_rect(part.intersect(ui.clip_rect())).text(at, egui::Align2::LEFT_CENTER, &text, egui::FontId::proportional(15.0), color);
                 }
                 ui.ctx().accesskit_node_builder(bar.id, |b| {
-                    b.set_name(text);
+                    b.set_label(text);
                     b.set_numeric_value((fraction as f64 * 100.0).floor());
                 });
                 ui.add_space(14.0);
@@ -1183,7 +1181,7 @@ impl ArrayApp {
                         if i % 2 == 1 {
                             ui.painter().rect_filled(rect, 6.0, p.stripe);
                         }
-                        let mut row_ui = ui.child_ui_with_id_source(rect, *ui.layout(), i);
+                        let mut row_ui = ui.child_ui_with_id_source(rect, *ui.layout(), i, None);
                         theme::row(&mut row_ui, |ui| {
                             table_cell(ui, column, row_height, from, p.muted, false);
                             icons::show(ui, Icon::ArrowRight, 16.0, p.accent);
@@ -1487,7 +1485,7 @@ impl ArrayApp {
                             .fill(p.surface)
                             .stroke(egui::Stroke::new(1.0_f32, p.border))
                             .rounding(14.0)
-                            .inner_margin(egui::Margin::same(20.0))
+                            .inner_margin(egui::Margin::same(20))
                             .show(ui, |ui| {
                                 ui.set_width(card_width);
                                 ui.set_min_height(tallest);
@@ -1537,7 +1535,7 @@ impl ArrayApp {
 
         // بداية الظهور: تُحفظ عند أول إطار تُفتح فيه النافذة، وتُعاد إن غابت النافذة ولو إطاراً واحداً
         let key = egui::Id::new(("dialog-open", id));
-        let (now, frame) = (ctx.input(|i| i.time), ctx.frame_nr());
+        let (now, frame) = (ctx.input(|i| i.time), ctx.cumulative_frame_nr());
         let start = ctx.memory_mut(|m| {
             let slot = m.data.get_temp_mut_or_insert_with(key, || (now, frame));
             if slot.1 + 1 < frame {
@@ -1557,7 +1555,8 @@ impl ArrayApp {
         // خلفية معتمة تحت النافذة: تبرزها وتمنع الضغط على ما خلفها
         let screen = ctx.screen_rect();
         egui::Area::new(egui::Id::new(("dialog-scrim", id)))
-            .order(egui::Order::PanelResizeLine)
+            // فوق اللوحات (طبقة الخلفية) وتحت نافذة التأكيد؛ egui 0.34 حذف الطبقة PanelResizeLine التي كانت بينهما
+            .order(egui::Order::Background)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
                 ui.allocate_response(screen.size(), egui::Sense::click());
@@ -1577,7 +1576,7 @@ impl ArrayApp {
             .collapsible(false)
             .resizable(false)
             .fixed_size([440.0, 0.0])
-            .frame(egui::Frame::window(&ctx.style()).inner_margin(egui::Margin::same(24.0)))
+            .frame(egui::Frame::window(&ctx.style()).inner_margin(egui::Margin::same(24)))
             // وسط النافذة كلها؛ anchor يوسّط داخل ما تتركه اللوحات فتنحرف النافذة بعيدًا عن الشريط الجانبي
             .pivot(egui::Align2::CENTER_CENTER)
             .fixed_pos(screen.center())
@@ -1847,7 +1846,7 @@ fn summary_cards(ui: &mut egui::Ui, plan: &Plan, options: &Options, opened: f32)
                                             // القديم في بداية السطر والسهم نحو الجديد: يمين ← يسار في العربية
                                             if new.is_empty() {
                                                 // فئة موقوفة: الملف باقٍ في مكانه
-                                                ui.add(egui::Label::new(theme::muted(rtl::for_display(old)).small()).truncate(true)).speak_as(old);
+                                                ui.add(egui::Label::new(theme::muted(rtl::for_display(old)).small()).truncate()).speak_as(old);
                                                 continue;
                                             }
                                             let spoken = format!("{old}  →  {new}");
@@ -1855,7 +1854,7 @@ fn summary_cards(ui: &mut egui::Ui, plan: &Plan, options: &Options, opened: f32)
                                             let line = if ar() { format!("{new}  ←  {old}") } else { format!("{old}  →  {new}") };
                                             ui.add(
                                                 egui::Label::new(RichText::new(line).small().color(p.muted))
-                                                .truncate(true),
+                                                .truncate(),
                                             )
                                             .speak_as(&spoken);
                                         }
@@ -1962,7 +1961,7 @@ fn folder_name(path: &Path) -> String {
 fn table_cell(ui: &mut egui::Ui, width: f32, height: f32, text: &str, color: egui::Color32, ready: bool) {
     let font = egui::FontId::proportional(if ready { 13.0 } else { 15.0 });
     let display = |s: &str| if ready { s.to_string() } else { rtl::for_display(s) };
-    let measure = |s: &str| ui.fonts(|f| f.layout_no_wrap(s.to_string(), font.clone(), color).size().x);
+    let measure = |s: &str| ui.fonts_mut(|f| f.layout_no_wrap(s.to_string(), font.clone(), color).size().x);
     let mut shown = display(text);
     let mut truncated = false;
     if !ready && measure(&shown) > width {
@@ -1983,7 +1982,7 @@ fn table_cell(ui: &mut egui::Ui, width: f32, height: f32, text: &str, color: egu
     let layout = if ar() { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
     ui.allocate_ui_with_layout(egui::vec2(width, height), layout, |ui| {
         ui.set_min_width(width);
-        let response = ui.add(egui::Label::new(RichText::new(shown).font(font.clone()).color(color)).wrap(false));
+        let response = ui.add(egui::Label::new(RichText::new(shown).font(font.clone()).color(color)).wrap_mode(egui::TextWrapMode::Extend));
         let response = if ready { response.speak() } else { response.speak_as(text) };
         if truncated {
             response.on_hover_text(display(text));
@@ -2022,12 +2021,15 @@ impl eframe::App for ArrayApp {
         });
     }
 
-    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+    // egui 0.34 يطلب ui في كل تطبيق، والواجهة كلها ما زالت في update التي يستدعيها eframe قبلها
+    fn ui(&mut self, _ui: &mut egui::Ui, _frame: &mut eframe::Frame) {}
+
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // السمة: تتبع ويندوز أو اختيار المستخدم
         let dark = match self.options.appearance.as_str() {
             "light" => false,
             "dark" => true,
-            _ => frame.info().system_theme.map_or(true, |t| t == eframe::Theme::Dark),
+            _ => ctx.system_theme().map_or(true, |t| t == egui::Theme::Dark),
         };
         if self.dark != Some(dark) {
             theme::apply(ctx, dark);
@@ -2047,7 +2049,7 @@ impl eframe::App for ArrayApp {
         // شاشة الترحيب في أول تشغيل
         if !self.options.welcome_seen {
             egui::CentralPanel::default()
-                .frame(egui::Frame::none().fill(p.bg).inner_margin(egui::Margin::symmetric(32.0, 24.0)))
+                .frame(egui::Frame::none().fill(p.bg).inner_margin(egui::Margin::symmetric(32, 24)))
                 .show(ctx, |ui| self.welcome_screen(ui));
             return;
         }
@@ -2062,14 +2064,14 @@ impl eframe::App for ArrayApp {
         }
 
         // الصفحة كلها تحت عقدة وصول واحدة تُخفى عن قارئ الشاشة ما دامت نافذة تأكيد مفتوحة
-        let page_node = egui::Id::new("page-a11y");
+        let page_node = page_node();
         let modal = self.confirm_undo || self.confirm_trash;
         ctx.accesskit_node_builder(page_node, |b| {
             if modal {
                 b.set_hidden();
             }
         });
-        ctx.with_accessibility_parent(page_node, || self.page_panels(ctx));
+        self.page_panels(ctx);
 
         self.dialogs(ctx);
     }
@@ -2094,8 +2096,8 @@ impl ArrayApp {
         self.sidebar(ctx);
 
         egui::TopBottomPanel::bottom("status")
-            .frame(egui::Frame::none().fill(p.sidebar).inner_margin(egui::Margin::symmetric(18.0, 7.0)))
-            .show(ctx, |ui| {
+            .frame(egui::Frame::none().fill(p.sidebar).inner_margin(egui::Margin::symmetric(18, 7)))
+            .show(ctx, |ui| page_a11y(ui, |ui| {
                 // الرمز في بداية الرسالة يُعرض بأيقونة من مجموعة التطبيق
                 let status = self.status_message.lines().next().unwrap_or_default();
                 let (icon, color, text) = match status.chars().next() {
@@ -2110,13 +2112,14 @@ impl ArrayApp {
                     if let Some(icon) = icon {
                         icons::show(ui, icon, 14.0, color);
                     }
-                    ui.add(egui::Label::new(theme::muted(theme::show(text.trim_start())).small()).truncate(!ar())).speak();
+                    let status = egui::Label::new(theme::muted(theme::show(text.trim_start())).small());
+                    ui.add(if ar() { status } else { status.truncate() }).speak();
                 });
-            });
+            }));
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(p.bg).inner_margin(egui::Margin::symmetric(32.0, 24.0)))
-            .show(ctx, |ui| {
+            .frame(egui::Frame::none().fill(p.bg).inner_margin(egui::Margin::symmetric(32, 24)))
+            .show(ctx, |ui| page_a11y(ui, |ui| {
                 // عند تغيّر الصفحة أو مرحلة التنظيم: تظهر الجديدة بتلاشٍ وصعود 8px خلال 200ms (فوري إذا أُغلقت الحركة في ويندوز)
                 let now = ctx.input(|i| i.time);
                 let key = egui::Id::new("page-shown");
@@ -2146,8 +2149,19 @@ impl ArrayApp {
                         theme::column(ui, |ui| self.about_page(ui));
                     }),
                 });
-            });
+            }));
     }
+}
+
+/// عقدة الوصول التي تضم الصفحة كلها، وتُخفى عن قارئ الشاشة ما دامت نافذة تأكيد مفتوحة
+fn page_node() -> egui::Id {
+    egui::Id::new("page-a11y")
+}
+
+/// محتوى لوحة من لوحات الصفحة تحت عقدة page_node. egui 0.34 حذف with_accessibility_parent،
+/// فيُضبط الأب لكل لوحة عبر UiBuilder::accessibility_parent
+fn page_a11y<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.scope_builder(egui::UiBuilder::new().accessibility_parent(page_node()), add).inner
 }
 
 #[cfg(test)]
@@ -2242,7 +2256,7 @@ mod tests {
                 let bounds = nodes
                     .iter()
                     .filter(|(_, n)| n.role() == egui::accesskit::Role::Button)
-                    .find(|(_, n)| n.name() == Some(label))
+                    .find(|(_, n)| n.label() == Some(label))
                     .and_then(|(_, n)| n.bounds())
                     .unwrap_or_else(|| panic!("لا يوجد زر: {label}"));
                 assert!(bounds.y1 <= screen.y as f64 - 24.0, "الزر {label} خارج النافذة: {bounds:?}");
@@ -2257,13 +2271,13 @@ mod tests {
             let mut input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)), ..Default::default() };
             input.events.push(egui::Event::PointerMoved(pos));
             if frame < 30 {
-                input.events.push(egui::Event::Scroll(egui::vec2(0.0, -200.0)));
+                input.events.push(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -200.0), phase: egui::TouchPhase::Move, modifiers: Default::default() });
             }
             let out = ctx.run(input, |ctx| app.page_panels(ctx));
             let toggles = out.platform_output.accesskit_update.unwrap().nodes;
             last = toggles
                 .iter()
-                .filter(|(_, n)| n.name() == Some(tr("Included", "مشمول")))
+                .filter(|(_, n)| n.label() == Some(tr("Included", "مشمول")))
                 .filter_map(|(_, n)| n.bounds())
                 .map(|b| b.y1)
                 .fold(f64::MIN, f64::max);
@@ -2305,7 +2319,7 @@ mod tests {
             out.platform_output.accesskit_update.unwrap().nodes
         };
         let center = |nodes: &[(egui::accesskit::NodeId, egui::accesskit::Node)], label: &str| {
-            let b = nodes.iter().filter(|(_, n)| n.name() == Some(label) && n.role() != egui::accesskit::Role::StaticText).filter_map(|(_, n)| n.bounds()).min_by(|a, b| a.y0.total_cmp(&b.y0)).unwrap_or_else(|| panic!("لا يوجد: {label}"));
+            let b = nodes.iter().filter(|(_, n)| n.label() == Some(label) && n.role() != egui::accesskit::Role::Label).filter_map(|(_, n)| n.bounds()).min_by(|a, b| a.y0.total_cmp(&b.y0)).unwrap_or_else(|| panic!("لا يوجد: {label}"));
             egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)
         };
         let click = |pos| {
@@ -2412,7 +2426,7 @@ mod tests {
             // إصبعان على لوحة اللمس (خطوات صغيرة): فوق الصفحة، ثم العنوان، ثم القائمة الجانبية
             for at in [egui::pos2(300.0, 200.0), egui::pos2(300.0, 40.0), egui::pos2(if ar() { 860.0 } else { 40.0 }, 40.0)] {
                 let mut events = vec![egui::Event::PointerMoved(at)];
-                events.extend((0..20).map(|_| egui::Event::Scroll(egui::vec2(0.0, -3.0))));
+                events.extend((0..20).map(|_| egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -3.0), phase: egui::TouchPhase::Move, modifiers: Default::default() }));
                 assert!(frames(&mut app, events) > 5.0, "{name}: touchpad {at:?}");
                 frames(&mut app, vec![key(egui::Key::Home)]);
             }

@@ -214,7 +214,7 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32, ro
             }
             Rect(x0, y0, x1, y1, r) => {
                 let rect = egui::Rect::from_two_pos(map((*x0, *y0)), map((*x1, *y1)));
-                painter.rect_stroke(rect, r * scale, stroke);
+                painter.rect_stroke(rect, r * scale, stroke, egui::StrokeKind::Middle);
             }
             Dot(x, y, r) => {
                 painter.circle_filled(map((*x, *y)), r * scale, color);
