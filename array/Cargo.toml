@@ -1,6 +1,6 @@
 [package]
 name = "array"
-version = "2.3.1"
+version = "2.3.2"
 authors = ["Ali Alhumedi"]
 edition = "2021"
 
@@ -15,7 +15,7 @@ lofty = "0.21"
 rfd = "0.14"
 eframe = "0.34.3"
 regex = "1.10"
-image = "0.24"
+image = { version = "0.25", default-features = false, features = ["ico", "png"] }
 ar-reshaper = "1.5"
 unicode-bidi = "0.3"
 serde = { version = "1", features = ["derive"] }
