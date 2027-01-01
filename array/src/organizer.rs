@@ -1701,6 +1701,9 @@ pub(crate) mod tests {
             let p = root.join(f);
             fs::create_dir_all(p.parent().unwrap()).unwrap();
             fs::write(&p, b"").unwrap();
+            // تاريخ ثابت (2026-07-01) حتى لا تتغير مجلدات السنوات بتغيّر يوم التشغيل
+            let modified = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_782_864_000);
+            fs::File::options().write(true).open(&p).unwrap().set_times(fs::FileTimes::new().set_modified(modified)).unwrap();
         }
         root
     }
